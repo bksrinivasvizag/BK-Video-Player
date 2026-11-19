@@ -45,7 +45,11 @@ playlists, themes, settings, installer and GitHub build.
 - **Seamless:** loads the next item in advance, so looping and going to the next item happen with no black gap.
 - **Cut / Fade:** how the picture changes on TAKE, Next and AUTO — Cut is instant, Fade crossfades picture and sound (½, 1, 2 or 3 seconds, set in Settings).
 - **Pictures:** JPG, PNG, WebP, GIF, BMP, AVIF. Each one shows for the time set in Settings
-  (or per picture in the preview). In the **Studio** theme pictures stay on the screen until you press Next.
+  (or per picture in the preview). In Studio, pictures stay on the screen until you press Next / TAKE.
+  - **Size:** Fit to screen · Fill screen (edges cut) · Stretch · Original size (real pixels, centred) · Original size, shrink if too big.
+    Set the default in Settings → Pictures, or per picture in the preview (**Size**), by right-click, or with Shift + S.
+  - **Behind pictures:** black, white, or a blurred copy of the picture (good for portrait photos).
+  - The **picture shown after a video ends** (Settings → Video screen → “A picture of my choice”) has the same size and background choices.
 - **Every video format:** MP4, MOV, M4V, WebM, MKV and OGV play directly. AVI, WMV, FLV, MPG/MPEG, VOB, TS/MTS/M2TS,
   3GP, DivX/XviD, MXF, DV, RM and files with sound the player can't decode (e.g. AC3) are converted automatically
   by the built-in converter (FFmpeg), as soon as they are added to the queue. Converted copies are kept in the
@@ -67,4 +71,4 @@ Every option has a shortcut — press **F1** (or **?**) in the app to see them a
 Space play/pause · T TAKE · Q cut/fade · B black screen · 0 or W window · 1–9 Screen 1–9 · Esc video into a window ·
 P play the preview · Shift + ← / → move the start point · R start from the beginning · X stop · D fade out ·
 G seamless · A auto · L loop · S shuffle · [ ] speed · Z sleep timer · O next sound output · Ctrl/⌘ + 1/2/3 layout ·
-Ctrl/⌘ + T theme · Ctrl/⌘ + Y YouTube · Ctrl/⌘ + , settings · Ctrl/⌘ + Alt + Space / T / B / W work even when the app is in the background.
+Ctrl/⌘ + T theme · Ctrl/⌘ + Shift + P picture size · Ctrl/⌘ + Shift + G behind pictures · Ctrl/⌘ + Y YouTube · Ctrl/⌘ + , settings · Ctrl/⌘ + Alt + Space / T / B / W work even when the app is in the background.

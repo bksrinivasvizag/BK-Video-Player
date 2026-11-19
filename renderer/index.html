@@ -83,6 +83,7 @@
           <div class="pv-col">
             <div class="pv-frame" id="pvFrame">
               <video id="pvVideo" muted playsinline preload="auto"></video>
+              <div class="pv-blur" id="pvBlur"></div>
               <img id="pvImg" class="pv-img" alt="">
               <span class="pv-tag" id="pvTag"></span>
               <span class="pv-tc" id="pvTc"></span>
@@ -103,6 +104,7 @@
           <div class="pgm-col" id="pgmCol">
             <div class="pv-frame pgm-frame empty" id="pgmFrame">
               <video id="pgmVideo" muted playsinline preload="auto"></video>
+              <div class="pv-blur" id="pgmBlur"></div>
               <img id="pgmImg" class="pv-img" alt="">
               <span class="pv-tag pgm-tag" id="pgmTag">PROGRAM</span>
               <span class="pv-tc" id="pgmTc"></span>
@@ -122,6 +124,16 @@
               <select id="pvDurSel">
                 <option value="">Default</option><option value="5">5 s</option><option value="8">8 s</option><option value="10">10 s</option><option value="15">15 s</option>
                 <option value="20">20 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option><option value="0">Until I press Next</option>
+              </select>
+            </div>
+            <div class="pv-start" id="pvPicFit" hidden title="How big this picture is on the screen"><i data-icon="image"></i><span>Size</span>
+              <select id="pvFitSel">
+                <option value="">Default</option>
+                <option value="contain">Fit to screen</option>
+                <option value="cover">Fill screen (edges cut)</option>
+                <option value="fill">Stretch to screen</option>
+                <option value="none">Original size</option>
+                <option value="scale-down">Original size, shrink if too big</option>
               </select>
             </div>
             <div class="pv-btns">
@@ -258,7 +270,23 @@
           <span class="sub" id="logoName">No picture chosen</span>
           <button id="logoClear" class="icon-btn small" title="Remove the picture"><i data-icon="x"></i></button>
         </div>
-        <label class="set-row">Picture size
+        <label class="set-row logo-opt">Size of that picture
+          <select id="logoFitSel">
+            <option value="contain">Fit to screen (whole picture)</option>
+            <option value="cover">Fill screen (no bars, edges cut)</option>
+            <option value="fill">Stretch to screen</option>
+            <option value="none">Original size (real pixels, centred)</option>
+            <option value="scale-down">Original size, shrink if too big</option>
+          </select>
+        </label>
+        <label class="set-row logo-opt">Behind that picture
+          <select id="logoBgSel">
+            <option value="black">Black</option>
+            <option value="white">White</option>
+            <option value="blur">Blurred copy of the picture</option>
+          </select>
+        </label>
+        <label class="set-row">Video size
           <select id="fitSel">
             <option value="contain">Fit (whole picture, black bars if needed)</option>
             <option value="cover">Fill (no black bars, edges may be cut)</option>
@@ -279,6 +307,22 @@
 
         <h4>Pictures</h4>
         <label class="set-row check"><input type="checkbox" id="picturesChk" checked> Show pictures (JPG, PNG, WebP, GIF…) in the library</label>
+        <label class="set-row">Picture size on the screen
+          <select id="imgFitSel">
+            <option value="contain">Fit to screen (whole picture)</option>
+            <option value="cover">Fill screen (no bars, edges cut)</option>
+            <option value="fill">Stretch to screen</option>
+            <option value="none">Original size (real pixels, centred)</option>
+            <option value="scale-down">Original size, shrink if too big</option>
+          </select>
+        </label>
+        <label class="set-row">Behind pictures
+          <select id="imgBgSel">
+            <option value="black">Black</option>
+            <option value="white">White</option>
+            <option value="blur">Blurred copy of the picture</option>
+          </select>
+        </label>
         <label class="set-row">Show each picture for
           <select id="imageSecs">
             <option value="5">5 seconds</option><option value="8">8 seconds</option><option value="10">10 seconds</option><option value="15">15 seconds</option>

@@ -112,7 +112,6 @@ const S = {
   globalShortcuts: true,
   scope: null,          // {root, key} — library folder (key '') or subfolder (key 'A/B') to browse
   expanded: new Set(),  // open folders in the tree: 'root|key'
-  queueDblClick: 'top', // 'top' = play and move to top, 'inplace' = play where it is
   favs: [], recent: [], counts: {}, resume: {},
   resumeLong: true,
   speed: 1,
@@ -129,6 +128,8 @@ const S = {
   pvListen: false,
   // pictures & formats
   pictures: true, imageSecs: 10, prepareAhead: true, kindFilter: 'all',
+  imageFit: 'contain', imageBg: 'black',   // pictures: size and background (each picture can have its own size)
+  logoFit: 'contain', logoBg: 'black',     // the picture shown after a video ends
   // YouTube
   ytDir: '', ytQuality: '1080', ytLibrary: true, ytMeta: {},
 };
@@ -164,7 +165,7 @@ const player = (() => {
       this.src = url; this._ct = o.startAt || 0; this._dur = o.kind === 'image' ? (o.dur > 0 ? o.dur : NaN) : NaN;
       this._loop = !!o.loop;
       const autoplay = o.autoplay !== false;
-      api.out.cmd({ cmd: 'load', url, startAt: o.startAt || 0, autoplay, volume: this._vol, rate: this._rate, loop: this._loop, title: o.title || '', kind: o.kind || 'video', dur: o.dur || 0 });
+      api.out.cmd({ cmd: 'load', url, startAt: o.startAt || 0, autoplay, volume: this._vol, rate: this._rate, loop: this._loop, title: o.title || '', kind: o.kind || 'video', dur: o.dur || 0, fit: o.fit || '' });
       if (autoplay !== !this._paused) { this._paused = !autoplay; fire(autoplay ? 'play' : 'pause'); }
       fire('timeupdate');
     },
@@ -200,14 +201,15 @@ function saveNow() {
     queue: savedQueue().map(t => t.path),
     queueStarts: savedQueue().map(t => t.startAt || 0),
     queueDurs: savedQueue().map(t => (t.imgDur === undefined ? null : t.imgDur)),
+    queueFits: savedQueue().map(t => t.imgFit || ''),
     current: savedQueue().indexOf(S.queue[S.current]), position: player.currentTime || 0,
     ytDir: S.ytDir, ytQuality: S.ytQuality, ytLibrary: S.ytLibrary, ytMeta: S.ytMeta,
     loopMode: S.loopMode, shuffle: S.shuffle, seamless: S.seamless, ui: S.ui, autoAdvance: S.autoAdvance, volume: S.volume, muted: S.muted, theme: S.theme,
-    outputDeviceId: S.outputDeviceId, fadeLen: S.fadeLen, queueDblClick: S.queueDblClick, expanded: [...S.expanded],
+    outputDeviceId: S.outputDeviceId, fadeLen: S.fadeLen, expanded: [...S.expanded],
     favs: S.favs, recent: S.recent, counts: S.counts, resume: S.resume, resumeLong: S.resumeLong, speed: S.speed, timeMode: S.timeMode, show: S.show, uiZoom: S.uiZoom, settingsBounds: S.settingsBounds,
     cueDeviceId: S.cueDeviceId, cueVolume: S.cueVolume, globalShortcuts: S.globalShortcuts, layout: S.layout,
     between: S.between, logo: S.logo, fit: S.fit, mouseMode: S.mouseMode, keepOnTop: S.keepOnTop, transition: S.transition, fadeDur: S.fadeDur,
-    pictures: S.pictures, imageSecs: S.imageSecs, prepareAhead: S.prepareAhead, kindFilter: S.kindFilter,
+    pictures: S.pictures, imageSecs: S.imageSecs, imageFit: S.imageFit, imageBg: S.imageBg, logoFit: S.logoFit, logoBg: S.logoBg, prepareAhead: S.prepareAhead, kindFilter: S.kindFilter,
   });
 }
 const savedQueue = () => S.queue.filter(t => !isDL(t));
@@ -580,7 +582,7 @@ function addToQueue(tracks, at, quiet) {
   return list;
 }
 function playNow(t) {
-  const at = S.queueDblClick === 'top' ? 0 : (S.current >= 0 ? S.current + 1 : S.queue.length);
+  const at = S.current >= 0 ? S.current + 1 : S.queue.length;
   const [e] = addToQueue([t], at, true);
   playIndex(S.queue.indexOf(e));
 }
@@ -656,19 +658,11 @@ $('#queueList').addEventListener('click', (e) => {
   qList.querySelectorAll('.q.sel').forEach(r => r.classList.remove('sel'));
   row.classList.add('sel');
 });
-// double-click in the queue: play it (and, by default, move it to the top of the queue)
+// double-click in the queue: play it where it is (the order of the queue never changes)
 function playFromQueue(i) {
   if (!Number.isInteger(i) || i < 0 || i >= S.queue.length) return;
-  if (S.queueDblClick === 'top' && i > 0) {
-    const [t] = S.queue.splice(i, 1);
-    S.queue.unshift(t);
-    if (S.current >= 0 && S.current < i) S.current++;
-    S.shuffleHistory = [];
-    i = 0;
-  }
   S.selected = i;
   playIndex(i);
-  if (i === 0) qList.scrollTop = 0;
 }
 $('#queueList').addEventListener('dblclick', (e) => {
   const row = e.target.closest('.q'); if (!row || e.target.closest('[data-act]')) return;
@@ -761,7 +755,7 @@ const LONG_TRACK = 600; // seconds — videos this long remember where you stopp
 const wantLoop = () => S.loopMode === 'one' && S.sleep?.mode !== 'end' && !S.seamless;
 function startLoad(t, url, start, autoplay) {
   preKey = '';
-  player.load(url, { startAt: isPic(t) ? 0 : start, autoplay, title: t.name, kind: t.kind || 'video', dur: isPic(t) ? imgDur(t) : 0, loop: wantLoop() });
+  player.load(url, { startAt: isPic(t) ? 0 : start, autoplay, title: t.name, kind: t.kind || 'video', dur: isPic(t) ? imgDur(t) : 0, loop: wantLoop(), fit: isPic(t) ? t.imgFit || '' : '' });
   schedulePreload();
 }
 function skipAfterError(token) {
@@ -1066,8 +1060,8 @@ function doPreload() {
       if (!r) prepareTrack(t, {}).then(() => schedulePreload());
       else if (r.state === 'native' || r.state === 'ready') {
         const start = isPic(t) ? 0 : (t.startAt || 0), dur = isPic(t) ? imgDur(t) : 0;
-        key = `${r.url}|${t.kind}|${start}|${dur}|${manual}`;
-        msg = { cmd: 'preload', url: r.url, kind: t.kind || 'video', startAt: start, dur, auto: !manual, title: t.name };
+        key = `${r.url}|${t.kind}|${start}|${dur}|${manual}|${t.imgFit || ''}`;
+        msg = { cmd: 'preload', url: r.url, kind: t.kind || 'video', startAt: start, dur, auto: !manual, title: t.name, fit: isPic(t) ? t.imgFit || '' : '' };
       }
     }
   }
@@ -1152,6 +1146,76 @@ $('#outputSelect2').addEventListener('change', (e) => { $('#outputSelect').value
 $('#refreshDevBtn').onclick = () => { refreshDevices(); toast('Device list refreshed'); };
 navigator.mediaDevices?.addEventListener?.('devicechange', debounce(refreshDevices, 400));
 
+// ================= PICTURE SIZE & BACKGROUND =================
+const FIT_NAMES = { contain: 'Fit to screen', cover: 'Fill screen', fill: 'Stretch', none: 'Original size', 'scale-down': 'Original size, shrink if too big' };
+const BG_NAMES = { black: 'black', white: 'white', blur: 'blurred picture' };
+const picFitOf = (t) => (t && t.imgFit) || S.imageFit;
+// the screen the pictures are shown on (for "original size" in the small monitors)
+function screenPx() {
+  const d = outStatus.mode === 'screen' ? displaysList.find(x => x.n === outStatus.n) : null;
+  return d ? { w: d.width, h: d.height } : { w: 1920, h: 1080 };
+}
+// show a picture in a small monitor the way it will look on the screen
+function stylePic(img, frame, blur, t) {
+  if (!img || !frame) return;
+  const pic = isPic(t);
+  const fit = picFitOf(t), bg = S.imageBg;
+  frame.classList.toggle('bg-white', pic && bg === 'white');
+  if (blur) { blur.style.display = pic && bg === 'blur' ? 'block' : 'none'; if (pic) blur.style.backgroundImage = `url("${String(t.url).replace(/"/g, '%22')}")`; }
+  const reset = () => { img.style.left = img.style.top = '0'; img.style.width = img.style.height = '100%'; };
+  const apply = () => {
+    if (pic && (fit === 'none' || fit === 'scale-down')) {
+      const inf = info.get(t.path) || {};
+      const nw = img.naturalWidth || inf.width || 0, nh = img.naturalHeight || inf.height || 0;
+      const scr = screenPx();
+      const w = nw / scr.w * 100, h = nh / scr.h * 100;
+      if (!nw || (fit === 'scale-down' && (w > 100 || h > 100))) { reset(); img.style.objectFit = 'contain'; return; }
+      img.style.objectFit = 'fill';
+      img.style.width = w + '%'; img.style.height = h + '%';
+      img.style.left = (100 - w) / 2 + '%'; img.style.top = (100 - h) / 2 + '%';
+    } else { reset(); img.style.objectFit = pic ? fit : 'contain'; }
+  };
+  if (pic && !img.complete) img.addEventListener('load', apply, { once: true });
+  apply();
+}
+function setPicFit(t, v) {
+  if (!t || !isPic(t)) return;
+  t.imgFit = v || '';
+  if (S.queue[S.current] === t && player.src) api.out.cmd({ cmd: 'picStyle', fit: t.imgFit, bg: '' });
+  preKey = ''; schedulePreload();
+  pvInfo(); pgSync(true); renderQueueDebounced(); save();
+  toast(`“${t.name}”: ${t.imgFit ? FIT_NAMES[t.imgFit] : `default size (${FIT_NAMES[S.imageFit]})`}`);
+}
+function setImageFit(v, notify) {
+  S.imageFit = FIT_NAMES[v] ? v : 'contain';
+  $('#imgFitSel').value = S.imageFit;
+  pushOutSettings(); pvInfo(); pgSync(true);
+  if (notify) toast(`Pictures: ${FIT_NAMES[S.imageFit]}`);
+}
+function setImageBg(v, notify) {
+  S.imageBg = BG_NAMES[v] ? v : 'black';
+  $('#imgBgSel').value = S.imageBg;
+  pushOutSettings(); pvInfo(); pgSync(true);
+  if (notify) toast(`Behind pictures: ${BG_NAMES[S.imageBg]}`);
+}
+// the picture shown after a video ends
+function setLogoFit(v, notify) {
+  S.logoFit = FIT_NAMES[v] ? v : 'contain';
+  $('#logoFitSel').value = S.logoFit;
+  pushOutSettings();
+  if (notify) toast(`Picture after a video: ${FIT_NAMES[S.logoFit]}`);
+}
+function setLogoBg(v, notify) {
+  S.logoBg = BG_NAMES[v] ? v : 'black';
+  $('#logoBgSel').value = S.logoBg;
+  pushOutSettings();
+  if (notify) toast(`Behind the picture after a video: ${BG_NAMES[S.logoBg]}`);
+}
+$('#imgFitSel').addEventListener('change', (e) => setImageFit(e.target.value, true));
+$('#imgBgSel').addEventListener('change', (e) => setImageBg(e.target.value, true));
+$('#logoFitSel').addEventListener('change', (e) => setLogoFit(e.target.value, true));
+$('#logoBgSel').addEventListener('change', (e) => setLogoBg(e.target.value, true));
+
 // ================= PREVIEW (top of the queue) =================
 // Shows the next video. Move its head and that video will start from there.
 const pv = $('#pvVideo'), pvImg = $('#pvImg'), pvFrame = $('#pvFrame'), pvSeek = $('#pvSeek');
@@ -1218,11 +1282,16 @@ function pvInfo() {
   pvSeek.closest('.pv-col').classList.toggle('pic', isPic(t));
   $('#pvStart').hidden = !t || isPic(t);
   $('#pvPicDur').hidden = !isPic(t);
+  $('#pvPicFit').hidden = !isPic(t);
+  stylePic($('#pvImg'), pvFrame, $('#pvBlur'), isPic(t) ? t : null);
   if (isPic(t)) {
     const sel = $('#pvDurSel');
     sel.value = t.imgDur === undefined || t.imgDur === null ? '' : String(t.imgDur);
     sel.disabled = studioMode();
     sel.title = studioMode() ? 'Studio: pictures stay on the screen until you press Next / TAKE' : 'How long this picture stays on the screen';
+    const fs = $('#pvFitSel');
+    fs.value = t.imgFit || '';
+    fs.options[0].textContent = `Default (${FIT_NAMES[S.imageFit]})`;
     sel.options[0].textContent = studioMode() ? 'Until Next (Studio)' : `Default (${S.imageSecs ? fmtTime(S.imageSecs) : 'until Next'})`;
   }
   $('#pvStartTime').textContent = fmtTime(t?.startAt || 0);
@@ -1334,6 +1403,7 @@ $('#pvAddBtn').onclick = () => {
   pvPinned = e; updatePreview();
 };
 $('#pvBackBtn').onclick = () => { pvPinned = null; updatePreview(); };
+$('#pvFitSel').addEventListener('change', (e) => { if (pvT && isPic(pvT)) setPicFit(pvT, e.target.value); });
 $('#pvDurSel').addEventListener('change', (e) => {
   if (!pvT || !isPic(pvT)) return;
   pvT.imgDur = e.target.value === '' ? undefined : +e.target.value;
@@ -1597,6 +1667,7 @@ function pgSync(force) {
     pgUrl = url;
     if (!url || img) { pg.pause(); pg.removeAttribute('src'); pg.load(); }
     if (img) pgImg.src = isYT(t) ? (lastLive || `https://i.ytimg.com/vi/${ytIdOf(t)}/hqdefault.jpg`) : url; else pgImg.removeAttribute('src');
+    stylePic(pgImg, pgFrame, $('#pgmBlur'), isPic(t) && url ? t : null);
     if (url && !img) {
       pg.src = url;
       pg.addEventListener('loadedmetadata', () => pgSync(true), { once: true });
@@ -1610,6 +1681,7 @@ function pgSync(force) {
     const drift = Math.abs(pg.currentTime - player.currentTime);
     if (force || drift > (player.paused ? 0.06 : 0.4)) pg.currentTime = player.currentTime;
   }
+  if (force && img && isPic(t)) stylePic(pgImg, pgFrame, $('#pgmBlur'), t);
   pgFrame.classList.toggle('black', S.black);
   pgFrame.classList.toggle('covered', !!url && pgCovered && S.between !== 'hold');
   const d = player.duration, c = player.currentTime;
@@ -1740,12 +1812,12 @@ $('#settingsBtn').onclick = () => openSettings();
 $('#themeSelect').addEventListener('change', (e) => applyTheme(e.target.value));
 $('#themeCards').addEventListener('click', (e) => { const b = e.target.closest('[data-theme]'); if (b) applyTheme(b.dataset.theme); });
 $('#fadeLen').addEventListener('change', (e) => { S.fadeLen = +e.target.value; save(); });
-$('#dblMode').addEventListener('change', (e) => { S.queueDblClick = e.target.value; save(); });
 $('#globalKeys').addEventListener('change', (e) => { S.globalShortcuts = e.target.checked; api.setGlobalShortcuts(S.globalShortcuts); save(); });
 if (isMac) document.querySelectorAll('.mod').forEach(m => m.textContent = '⌘');
 // video screen
 function pushOutSettings() {
-  api.out.settings({ between: S.between, logo: S.logo, fit: S.fit, mouseMode: S.mouseMode, keepOnTop: S.keepOnTop, transition: S.transition, fadeDur: S.fadeDur });
+  api.out.settings({ between: S.between, logo: S.logo, fit: S.fit, mouseMode: S.mouseMode, keepOnTop: S.keepOnTop, transition: S.transition, fadeDur: S.fadeDur,
+    imageFit: S.imageFit, imageBg: S.imageBg, logoFit: S.logoFit, logoBg: S.logoBg });
   renderPlayOn(); save();
 }
 function showLogoName() {
@@ -1753,6 +1825,8 @@ function showLogoName() {
   if (S.logo) { try { name = decodeURIComponent(S.logo.split('/').pop()); } catch { name = S.logo; } }
   $('#logoName').textContent = name;
   $('#logoRow').style.display = S.between === 'logo' ? '' : 'none';
+  document.querySelectorAll('.logo-opt').forEach(el => { el.style.display = S.between === 'logo' ? '' : 'none'; });
+  settingsWin?.document?.querySelectorAll?.('.logo-opt').forEach(el => { el.style.display = S.between === 'logo' ? '' : 'none'; });
 }
 $('#mouseMode').addEventListener('change', (e) => { S.mouseMode = e.target.value; pushOutSettings(); });
 $('#betweenSel').addEventListener('change', async (e) => {
@@ -1826,7 +1900,9 @@ const SHORTCUTS = [
   ['Video screen', [
     ['0 or W', 'Play in a window'], ['1 – 9', 'Play full screen on Screen 1 – 9'], ['B', 'Black screen on / off (sound keeps playing)'],
     ['Esc', 'Move the video from full screen into a window'], ['O', 'Next sound output'], [`${MOD} + Shift + M`, 'Mouse on the screen: locked / pass-through'],
-    [`${MOD} + Shift + F`, 'Picture size: fit → fill → stretch'], [`${MOD} + Shift + B`, 'Between videos: black → last picture → my picture'],
+    [`${MOD} + Shift + F`, 'Video size: fit → fill → stretch'], [`${MOD} + Shift + P`, 'Picture size: fit → fill → stretch → original → original (shrink)'],
+    [`${MOD} + Shift + G`, 'Behind pictures: black → white → blurred picture'], ['Shift + S', 'Size of the picture in the preview'],
+    [`${MOD} + Shift + L`, 'Size of the picture after a video'], [`${MOD} + Shift + K`, 'Behind the picture after a video'], [`${MOD} + Shift + B`, 'Between videos: black → last picture → my picture'],
   ]],
   ['Preview', [
     ['P', 'Play / pause the preview'], ['Shift + → / ←', 'Move the start point 1 second'], [`${MOD} + Shift + → / ←`, 'Move the start point 10 seconds'],
@@ -1856,7 +1932,8 @@ const KEY_HINTS = {
   '#seamlessBtn': 'G', '#cutBtn': 'Q', '#mixBtn': 'Q', '#transSel': 'Q', '#muteBtn': 'M', '#blackBtn': 'B', '#blackBtn2': 'B', '#takeBtn': 'T', '#autoBtn': 'A', '#pvPlayBtn': 'P', '#pvFromStart': 'R', '#pvListenBtn': 'H',
   '#pvBackBtn': 'N', '#pvPlayNow': 'T', '#favBtn': 'F', '#settingsBtn': `${MOD}+,`, '#addFolderBtn': `${MOD}+O`, '#rescanBtn': 'F5', '#savePlBtn': `${MOD}+S`, '#loadPlBtn': `${MOD}+S`,
   '#clearBtn': `${MOD}+Shift+Delete`, '#playOnSelect': '0 = window, 1–9 = screen', '#outputSelect': 'O', '#speedSel': '[ and ]', '#sleepSel': 'Z', '#uiSelect': `${MOD}+1 / 2 / 3`,
-  '#themeSelect': `${MOD}+T`, '#ytBtn': `${MOD}+Y`, '#pvSeek': 'Shift+← / →', '#searchInput': `${MOD}+F`,
+  '#themeSelect': `${MOD}+T`, '#imgFitSel': `${MOD}+Shift+P`, '#imgBgSel': `${MOD}+Shift+G`, '#pvFitSel': 'Shift+S', '#fitSel': `${MOD}+Shift+F`,
+  '#logoFitSel': `${MOD}+Shift+L`, '#logoBgSel': `${MOD}+Shift+K`, '#ytBtn': `${MOD}+Y`, '#pvSeek': 'Shift+← / →', '#searchInput': `${MOD}+F`,
 };
 function addKeyHints() {
   for (const [sel, k] of Object.entries(KEY_HINTS)) {
@@ -1924,7 +2001,7 @@ function handleKey(e) {
     if (k === '-' || k === '_') { e.preventDefault(); stepZoom(-1); return; }
     if (k === '0' || code === 'Digit0') { e.preventDefault(); S.uiZoom = 'auto'; applyZoom(true); save(); return; }
     if (['Digit1', 'Digit2', 'Digit3'].includes(code) || ['1', '2', '3'].includes(k)) { e.preventDefault(); applyUI(['standard', 'broadcast', 'simple'][+(code.slice(-1) || k) - 1], true); return; }
-    if (letter === 'l') { e.preventDefault(); applyUI(cycle(['standard', 'broadcast', 'simple'], S.ui), true); return; }
+    if (letter === 'l' && !e.shiftKey) { e.preventDefault(); applyUI(cycle(['standard', 'broadcast', 'simple'], S.ui), true); return; }
     if (letter === 't') { e.preventDefault(); applyTheme(cycle(['midnight', 'studio', 'serene', 'serene-dark'], S.theme)); toast(`Theme: ${$('#themeSelect').selectedOptions[0].textContent}`); return; }
     if (k === ',') { e.preventDefault(); openSettings(); return; }
     if (letter === 'o') { e.preventDefault(); $('#addFolderBtn').click(); return; }
@@ -1932,7 +2009,11 @@ function handleKey(e) {
     if (letter === 's') { e.preventDefault(); $('#loadPlBtn').click(); return; }
     if (e.shiftKey && (k === 'Delete' || k === 'Backspace')) { e.preventDefault(); $('#clearBtn').click(); return; }
     if (e.shiftKey && letter === 'm') { e.preventDefault(); cycleSetting('#mouseMode', ['lock', 'pass'], ['locked', 'pass-through'], 'Mouse on the screen'); return; }
-    if (e.shiftKey && letter === 'f') { e.preventDefault(); cycleSetting('#fitSel', ['contain', 'cover', 'fill'], ['fit', 'fill', 'stretch'], 'Picture size'); return; }
+    if (e.shiftKey && letter === 'f') { e.preventDefault(); cycleSetting('#fitSel', ['contain', 'cover', 'fill'], ['fit', 'fill', 'stretch'], 'Video size'); return; }
+    if (e.shiftKey && letter === 'p') { e.preventDefault(); setImageFit(cycle(Object.keys(FIT_NAMES), S.imageFit), true); return; }
+    if (e.shiftKey && letter === 'g') { e.preventDefault(); setImageBg(cycle(Object.keys(BG_NAMES), S.imageBg), true); return; }
+    if (e.shiftKey && letter === 'l') { e.preventDefault(); setLogoFit(cycle(Object.keys(FIT_NAMES), S.logoFit), true); return; }
+    if (e.shiftKey && letter === 'k') { e.preventDefault(); setLogoBg(cycle(Object.keys(BG_NAMES), S.logoBg), true); return; }
     if (e.shiftKey && letter === 'b') { e.preventDefault(); cycleSetting('#betweenSel', ['black', 'hold', 'logo'], ['black screen', 'last picture', 'my picture'], 'Between videos'); return; }
     if (e.shiftKey && (k === 'ArrowRight' || k === 'ArrowLeft')) { e.preventDefault(); nudgeStart(k === 'ArrowRight' ? 10 : -10); return; }
   }
@@ -1970,6 +2051,7 @@ function handleKey(e) {
   }
   // ---- plain keys ----
   if (e.shiftKey && (k === 'ArrowRight' || k === 'ArrowLeft')) { e.preventDefault(); nudgeStart(k === 'ArrowRight' ? 1 : -1); return; }
+  if (e.shiftKey && letter === 's') { if (pvT && isPic(pvT)) setPicFit(pvT, cycle(['', ...Object.keys(FIT_NAMES)], pvT.imgFit || '')); return; }
   const digit = /^Digit\d$|^Numpad\d$/.test(code) ? +code.slice(-1) : (/^\d$/.test(k) ? +k : -1);
   if (digit >= 0 && !e.shiftKey) { e.preventDefault(); screenKey(digit); return; }
   if (k === '?') { showShortcuts(); return; }
@@ -2183,6 +2265,10 @@ qList.addEventListener('contextmenu', (e) => {
     { label: 'Move to bottom', icon: 'bottom', disabled: i === S.queue.length - 1, action: () => moveInQueue(i, S.queue.length) },
     '-',
     { label: isPic(t) ? 'Show in the preview' : 'Show in the preview (choose where it starts)', icon: 'eye', action: () => previewQueue(i) },
+    isPic(t) && '-',
+    ...(isPic(t) ? [['', `Default size (${FIT_NAMES[S.imageFit]})`], ['contain', 'Fit to screen'], ['cover', 'Fill screen'], ['fill', 'Stretch to screen'], ['none', 'Original size'], ['scale-down', 'Original size, shrink if too big']]
+      .map(([v, label]) => ({ label: `Size: ${label}`, icon: (t.imgFit || '') === v ? 'check' : 'dot', action: () => setPicFit(t, v) })) : []),
+    isPic(t) && '-',
     isYT(t) && { label: 'Download instead (plays without internet)', icon: 'download', action: () => ytDownload(['https://www.youtube.com/watch?v=' + ytIdOf(t)], t) },
     isDL(t) && t.dl && !['done', 'failed'].includes(t.dl.state) && { label: 'Cancel download', icon: 'x', danger: true, action: () => api.youtube.cancel(t.job) },
     !isPic(t) && t.startAt > 0 && { label: `Start from the beginning (now ${fmtTime(t.startAt)})`, icon: 'reset', action: () => { t.startAt = 0; renderQueue(); pvInfo(); schedulePreload(); save(); } },
@@ -2349,7 +2435,7 @@ setInterval(() => S.folders.filter(f => f.missing && !f.scanning).forEach(scan),
 api.onOpenFiles?.(async (tracks) => {
   await appReady;
   if (!tracks?.length) return;
-  const at = S.queueDblClick === 'top' ? 0 : (S.current >= 0 ? S.current + 1 : S.queue.length);
+  const at = S.current >= 0 ? S.current + 1 : S.queue.length;
   const list = addToQueue(tracks, at, true);
   playIndex(S.queue.indexOf(list[0]));
 });
@@ -2429,7 +2515,6 @@ const appReady = (async function init() {
   Object.assign(S.layout, cfg.layout || {});
   S.volume = cfg.volume ?? 80; S.muted = !!cfg.muted;
   S.fadeLen = cfg.fadeLen || 3; $('#fadeLen').value = String(S.fadeLen);
-  S.queueDblClick = cfg.queueDblClick === 'inplace' ? 'inplace' : 'top'; $('#dblMode').value = S.queueDblClick;
   S.expanded = new Set(cfg.expanded || []);
   S.favs = Array.isArray(cfg.favs) ? cfg.favs : []; favSet = new Set(S.favs.map(t => t.path));
   S.recent = Array.isArray(cfg.recent) ? cfg.recent : [];
@@ -2456,6 +2541,11 @@ const appReady = (async function init() {
   S.transition = cfg.transition === 'fade' ? 'fade' : 'cut'; S.fadeDur = [0.5, 1, 2, 3].includes(cfg.fadeDur) ? cfg.fadeDur : 1;
   S.pictures = cfg.pictures !== false; $('#picturesChk').checked = S.pictures;
   S.imageSecs = cfg.imageSecs ?? 10; $('#imageSecs').value = String(S.imageSecs);
+  S.imageFit = FIT_NAMES[cfg.imageFit] ? cfg.imageFit : 'contain'; $('#imgFitSel').value = S.imageFit;
+  S.imageBg = BG_NAMES[cfg.imageBg] ? cfg.imageBg : 'black'; $('#imgBgSel').value = S.imageBg;
+  S.logoFit = FIT_NAMES[cfg.logoFit] ? cfg.logoFit : 'contain'; $('#logoFitSel').value = S.logoFit;
+  S.logoBg = BG_NAMES[cfg.logoBg] ? cfg.logoBg : 'black'; $('#logoBgSel').value = S.logoBg;
+  showLogoName();
   S.prepareAhead = cfg.prepareAhead !== false; $('#prepareAhead').checked = S.prepareAhead;
   S.kindFilter = ['all', 'video', 'image'].includes(cfg.kindFilter) ? cfg.kindFilter : 'all';
   S.ytDir = cfg.ytDir || ''; S.ytQuality = ['720', '1080', 'best'].includes(cfg.ytQuality) ? cfg.ytQuality : '1080';
@@ -2492,6 +2582,7 @@ const appReady = (async function init() {
       if (!t) continue;
       if (cfg.queueStarts?.[k]) t.startAt = cfg.queueStarts[k];
       if (cfg.queueDurs && cfg.queueDurs[k] !== null && cfg.queueDurs[k] !== undefined) t.imgDur = cfg.queueDurs[k];
+      if (cfg.queueFits?.[k]) t.imgFit = cfg.queueFits[k];
       list.push(t);
     }
     S.queue = list;

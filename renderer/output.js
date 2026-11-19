@@ -5,7 +5,7 @@
 'use strict';
 const $ = (s) => document.querySelector(s);
 const stage = $('#stage'), cover = $('#cover'), logo = $('#logo'), blackout = $('#blackout');
-let settings = { between: 'black', logo: '', fit: 'contain', mouseMode: 'lock', transition: 'cut', fadeDur: 1, ytBase: '' };
+let settings = { between: 'black', logo: '', fit: 'contain', mouseMode: 'lock', transition: 'cut', fadeDur: 1, ytBase: '', imageFit: 'contain', imageBg: 'black', logoFit: 'contain', logoBg: 'black' };
 let mode = 'window';
 let vol = 1, rate = 1, sinkId = '', seamless = false;
 let cur = null;       // layer on screen
@@ -60,14 +60,53 @@ function showCover() {
 }
 function hideCover() { cover.classList.remove('on'); }
 
+// ---------- picture size & background ----------
+//  contain = fit to screen · cover = fill screen (edges cut) · fill = stretch
+//  none = original size (real pixels, centred) · scale-down = original size, shrunk to fit if bigger than the screen
+function sizeImg(img, fit, natW, natH) {
+  img.style.transform = '';
+  if (fit === 'none' || fit === 'scale-down') {
+    const dpr = window.devicePixelRatio || 1;
+    const w = (natW || 0) / dpr, h = (natH || 0) / dpr;
+    if (fit === 'scale-down' && (w > innerWidth || h > innerHeight)) img.style.objectFit = 'contain';
+    else { img.style.objectFit = 'none'; if (dpr !== 1) img.style.transform = `scale(${1 / dpr})`; }
+  } else img.style.objectFit = ['contain', 'cover', 'fill'].includes(fit) ? fit : 'contain';
+}
+function applyPicStyle(L) {
+  if (!L || L.kind !== 'image') return;
+  const bg = L.bg || settings.imageBg || 'black';
+  L.el.style.background = bg === 'white' ? '#fff' : '#000';
+  L.el.querySelector('.picblur').style.display = bg === 'blur' ? 'block' : 'none';
+  sizeImg(L.img, L.fit || settings.imageFit || 'contain', L.w, L.h);
+}
+// the picture shown after a video ends / when stopped gets the same choices
+function applyLogoStyle() {
+  cover.classList.toggle('bg-white', settings.logoBg === 'white');
+  cover.classList.toggle('bg-blur', settings.logoBg === 'blur');
+  $('#logoBlur').style.backgroundImage = settings.logo ? `url("${String(settings.logo).replace(/"/g, '%22')}")` : '';
+  sizeImg(logo, settings.logoFit || 'contain', logo.naturalWidth, logo.naturalHeight);
+}
+logo.addEventListener('load', applyLogoStyle);
+window.addEventListener('resize', () => { [cur, pre, pending].forEach(applyPicStyle); applyLogoStyle(); });
+
 // ---------- layers ----------
 function makeLayer(c) {
   const kind = kindOf(c.kind);
   const L = { kind, url: c.url, startAt: +c.startAt || 0, loop: !!c.loop, dur: +c.dur || 0, auto: !!c.auto,
     title: c.title || '', ready: false, failed: false, elapsed: 0, playing: false, stopped: false };
-  const el = document.createElement(kind === 'image' ? 'img' : kind === 'youtube' ? 'iframe' : 'video');
-  el.className = 'layer' + (kind === 'youtube' ? ' yt' : '');
-  el.style.objectFit = settings.fit;
+  let el;
+  if (kind === 'image') {
+    // a picture sits in its own box: optional blurred copy behind it + the picture, sized as chosen
+    el = document.createElement('div');
+    el.className = 'layer picbox';
+    el.innerHTML = '<div class="picblur"></div><img class="pic" alt="">';
+    L.img = el.querySelector('img');
+    L.fit = c.fit || ''; L.bg = c.bg || '';     // '' = use the default from Settings
+  } else {
+    el = document.createElement(kind === 'youtube' ? 'iframe' : 'video');
+    el.className = 'layer' + (kind === 'youtube' ? ' yt' : '');
+    el.style.objectFit = settings.fit;
+  }
   L.el = el;
   const markReady = () => { if (L.ready || L.dead) return; L.ready = true; if (L.onReady) L.onReady(); };
   const isLive = () => L === cur || L === pending;
@@ -81,10 +120,13 @@ function makeLayer(c) {
     el.src = `${settings.ytBase}/yt.html?id=${encodeURIComponent(id)}&start=${Math.floor(L.startAt)}&vol=${vol}&rate=${rate}`;
     if (!settings.ytBase) setTimeout(() => { L.failed = true; if (isLive()) ev('error', { code: 'yt-host', url: L.url }); }, 0);
   } else if (kind === 'image') {
-    el.decoding = 'async';
-    el.onload = () => { L.w = el.naturalWidth; L.h = el.naturalHeight; (el.decode ? el.decode() : Promise.resolve()).catch(() => {}).then(markReady); };
-    el.onerror = () => { L.failed = true; if (isLive()) ev('error', { code: 'image', url: L.url }); };
-    el.src = c.url;
+    const img = L.img;
+    img.decoding = 'async';
+    img.onload = () => { L.w = img.naturalWidth; L.h = img.naturalHeight; applyPicStyle(L); (img.decode ? img.decode() : Promise.resolve()).catch(() => {}).then(markReady); };
+    img.onerror = () => { L.failed = true; if (isLive()) ev('error', { code: 'image', url: L.url }); };
+    el.querySelector('.picblur').style.backgroundImage = `url("${String(c.url).replace(/"/g, '%22')}")`;
+    applyPicStyle(L);
+    img.src = c.url;
   } else {
     el.playsInline = true; el.preload = 'auto'; el.preservesPitch = true;
     el.volume = vol; el.defaultPlaybackRate = el.playbackRate = rate; el.loop = L.loop;
@@ -187,6 +229,7 @@ function load(c) {
   let L;
   if (pre && !pre.failed && pre.url === c.url && pre.kind === kind && Math.abs(pre.startAt - start) < 0.25) {
     L = pre; pre = null;                                       // already loaded in advance → instant
+    if (L.kind === 'image') { L.fit = c.fit || ''; L.bg = c.bg || ''; applyPicStyle(L); }
   } else L = makeLayer(c);
   L.loop = !!c.loop; L.dur = +c.dur || 0; L.title = c.title || L.title; L.auto = false;
   if (L.kind === 'video') L.el.loop = L.loop;
@@ -285,6 +328,9 @@ out.onCmd((c) => {
     case 'volume': vol = clamp(c.v, 0, 1); if (cur && cur.kind === 'video') { clearInterval(cur.ramp); cur.el.volume = vol; } if (cur && cur.kind === 'youtube') { clearInterval(cur.ramp); ytVol(cur, vol); } break;
     case 'rate': rate = c.v || 1; if (cur && cur.kind === 'video') cur.el.defaultPlaybackRate = cur.el.playbackRate = rate; if (cur && cur.kind === 'youtube') ytCmd(cur, 'rate', { v: rate }); break;
     case 'loop': if (cur) { cur.loop = !!c.v; if (cur.kind === 'video') cur.el.loop = cur.loop; } break;
+    case 'picStyle':   // size / background of the picture on the screen changed
+      if (cur && cur.kind === 'image') { cur.fit = c.fit || ''; cur.bg = c.bg || ''; applyPicStyle(cur); sendFrame(true); }
+      break;
     case 'dur':   // a picture's time on screen changed (e.g. Studio theme = until Next)
       if (cur && cur.kind === 'image') {
         cur.dur = +c.v || 0;
@@ -319,9 +365,11 @@ out.onCmd((c) => {
     case 'black': blackout.classList.toggle('on', !!c.on); sendFrame(true); break;
     case 'settings':
       settings = { ...settings, ...c };
-      stage.querySelectorAll('.layer').forEach(el => { el.style.objectFit = settings.fit; });
-      if (settings.logo) logo.src = settings.logo; else logo.removeAttribute('src');
+      stage.querySelectorAll('video.layer').forEach(el => { el.style.objectFit = settings.fit; });
+      [cur, pre, pending].forEach(applyPicStyle);
+      if (settings.logo) { if (logo.getAttribute('src') !== settings.logo) logo.src = settings.logo; } else logo.removeAttribute('src');
       cover.classList.toggle('logo', settings.between === 'logo' && !!settings.logo);
+      applyLogoStyle();
       sendFrame(true);
       break;
     case 'mode':
@@ -333,6 +381,17 @@ out.onCmd((c) => {
 });
 
 // ---------- small live picture for the control window ----------
+function drawFitted(src, w, h, fit) {
+  let dw, dh;
+  if (fit === 'fill') { dw = 192; dh = 108; }
+  else if (fit === 'cover') { const k = Math.max(192 / w, 108 / h); dw = w * k; dh = h * k; }
+  else if (fit === 'none' || fit === 'scale-down') {
+    const k = 192 / innerWidth / (window.devicePixelRatio || 1);
+    dw = w * k; dh = h * k;
+    if (fit === 'scale-down' && (dw > 192 || dh > 108)) { const k2 = Math.min(192 / w, 108 / h); dw = w * k2; dh = h * k2; }
+  } else { const k = Math.min(192 / w, 108 / h); dw = w * k; dh = h * k; }
+  try { tctx.drawImage(src, (192 - dw) / 2, (108 - dh) / 2, dw, dh); } catch {}
+}
 const thumb = document.createElement('canvas');
 thumb.width = 192; thumb.height = 108;
 const tctx = thumb.getContext('2d');
@@ -346,12 +405,18 @@ function sendFrame(force) {
     tctx.fillStyle = '#000'; tctx.fillRect(0, 0, 192, 108);
     let src = null, w = 0, h = 0;
     if (cover.classList.contains('on')) {
-      if (cover.classList.contains('logo') && logo.complete && logo.naturalWidth) { src = logo; w = logo.naturalWidth; h = logo.naturalHeight; }
+      if (cover.classList.contains('logo') && logo.complete && logo.naturalWidth) {
+        if (settings.logoBg === 'white') { tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, 192, 108); }
+        drawFitted(logo, logo.naturalWidth, logo.naturalHeight, settings.logoFit);
+      }
     } else if (cur && cur.kind === 'youtube') {
       return;                                           // the app takes a snapshot of the window instead
     } else if (cur) {
       if (cur.kind === 'video' && cur.el.readyState >= 2) { src = cur.el; w = cur.el.videoWidth; h = cur.el.videoHeight; }
-      if (cur.kind === 'image' && cur.el.complete) { src = cur.el; w = cur.el.naturalWidth; h = cur.el.naturalHeight; }
+      if (cur.kind === 'image' && cur.img.complete && cur.img.naturalWidth) {
+        if ((cur.bg || settings.imageBg) === 'white') { tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, 192, 108); }
+        drawFitted(cur.img, cur.img.naturalWidth, cur.img.naturalHeight, cur.fit || settings.imageFit);
+      }
     }
     if (src && w && h) {
       const s = Math.min(192 / w, 108 / h), dw = w * s, dh = h * s;

@@ -679,3 +679,10 @@ body.resizing-col { cursor: col-resize; } body.resizing-row { cursor: row-resize
 .yt-opt small { color: var(--muted); font-size: 11.5px; line-height: 1.45; }
 .yt-where { margin-top: 10px; }
 .yt-where .sub { word-break: break-all; }
+
+/* pictures in the preview / program monitors look like they will on the screen */
+.pv-frame img.pv-img { left: 0; top: 0; }
+.pv-frame.pic img.pv-img { background: transparent; }
+.pv-frame.pic.bg-white { background: #fff; }
+.pv-blur { position: absolute; inset: -20px; background: center / cover no-repeat; filter: blur(14px) brightness(.55) saturate(1.2); display: none; }
+.pv-frame:not(.pic) .pv-blur { display: none !important; }

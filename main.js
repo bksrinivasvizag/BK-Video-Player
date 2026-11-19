@@ -227,6 +227,8 @@ function outSettings() {
     mouseMode: config.mouseMode || 'lock',
     transition: config.transition === 'fade' ? 'fade' : 'cut', fadeDur: config.fadeDur || 1,
     ytBase: yt ? yt.base : '',
+    imageFit: config.imageFit || 'contain', imageBg: config.imageBg || 'black',
+    logoFit: config.logoFit || 'contain', logoBg: config.logoBg || 'black',
   };
 }
 function showOut() {
@@ -509,7 +511,7 @@ ipcMain.handle('out:show', () => { showOut(); return outStatus; });
 ipcMain.handle('out:hide', () => { hideOut(); return outStatus; });
 ipcMain.handle('displays:list', () => displays().map(({ bounds, ...d }) => d));
 ipcMain.handle('out:settings', (_e, s) => {
-  for (const k of ['between', 'logo', 'fit', 'mouseMode', 'keepOnTop', 'transition', 'fadeDur']) if (s && k in s) config[k] = s[k];
+  for (const k of ['between', 'logo', 'fit', 'mouseMode', 'keepOnTop', 'transition', 'fadeDur', 'imageFit', 'imageBg', 'logoFit', 'logoBg']) if (s && k in s) config[k] = s[k];
   saveConfigSoon();
   applyFlags();
   if (outReady) outWin.webContents.send('cmd', { cmd: 'settings', ...outSettings() });

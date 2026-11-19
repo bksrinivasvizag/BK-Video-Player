@@ -12,14 +12,19 @@
   /* each video / picture is a layer; the new one is shown only when it is ready, so there is no flash */
   .layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; z-index: 1; background: transparent; }
   .layer.on { opacity: 1; z-index: 2; }
-  img.layer { transition: opacity .45s ease; }
-  img.layer.on { z-index: 3; }
+  .layer.picbox { overflow: hidden; background: #000; transition: opacity .45s ease; }
+  .layer.picbox.on { z-index: 3; }
+  .picbox img.pic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .picbox .picblur { position: absolute; inset: -60px; background: center / cover no-repeat; filter: blur(40px) brightness(.55) saturate(1.2); display: none; }
   iframe.layer { border: 0; pointer-events: none; background: #000; }
   /* screen shown between videos / when stopped: black, or a picture */
   #cover { position: absolute; inset: 0; z-index: 10; background: #000; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .25s; pointer-events: none; }
   #cover.on { opacity: 1; }
-  #cover img { max-width: 100%; max-height: 100%; object-fit: contain; display: none; }
+  #cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: none; }
   #cover.logo img { display: block; }
+  #cover .picblur { position: absolute; inset: -60px; background: center / cover no-repeat; filter: blur(40px) brightness(.55) saturate(1.2); display: none; }
+  #cover.logo.bg-blur .picblur { display: block; }
+  #cover.logo.bg-white { background: #fff; }
   #blackout { position: absolute; inset: 0; z-index: 20; background: #000; opacity: 0; transition: opacity .35s; pointer-events: none; }
   #blackout.on { opacity: 1; }
   /* window mode: a thin bar to move / close the window (appears when the mouse moves) */
@@ -39,7 +44,7 @@
 </head>
 <body class="window">
   <div id="stage"></div>
-  <div id="cover" class="on"><img id="logo" alt=""></div>
+  <div id="cover" class="on"><div class="picblur" id="logoBlur"></div><img id="logo" alt=""></div>
   <div id="blackout"></div>
   <div id="bar">
     <span class="t" id="title">BK Video Player</span>
