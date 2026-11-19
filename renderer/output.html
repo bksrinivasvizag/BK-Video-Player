@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self' file: blob:; img-src 'self' data: file: https://i.ytimg.com; frame-src http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>BK Video Player — Video</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; user-select: none; -webkit-user-select: none; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #fff; }
+  #stage { position: absolute; inset: 0; background: #000; }
+  /* each video / picture is a layer; the new one is shown only when it is ready, so there is no flash */
+  .layer { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; z-index: 1; background: transparent; }
+  .layer.on { opacity: 1; z-index: 2; }
+  img.layer { transition: opacity .45s ease; }
+  img.layer.on { z-index: 3; }
+  iframe.layer { border: 0; pointer-events: none; background: #000; }
+  /* screen shown between videos / when stopped: black, or a picture */
+  #cover { position: absolute; inset: 0; z-index: 10; background: #000; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #cover.on { opacity: 1; }
+  #cover img { max-width: 100%; max-height: 100%; object-fit: contain; display: none; }
+  #cover.logo img { display: block; }
+  #blackout { position: absolute; inset: 0; z-index: 20; background: #000; opacity: 0; transition: opacity .35s; pointer-events: none; }
+  #blackout.on { opacity: 1; }
+  /* window mode: a thin bar to move / close the window (appears when the mouse moves) */
+  #bar { position: absolute; z-index: 30; left: 0; right: 0; top: 0; height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px;
+    background: linear-gradient(rgba(0,0,0,.75), rgba(0,0,0,0)); font-size: 12px; color: #ddd; opacity: 0; transition: opacity .2s; -webkit-app-region: drag; }
+  body.window.active #bar { opacity: 1; }
+  #bar .t { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #bar button { -webkit-app-region: no-drag; width: 28px; height: 24px; border: none; border-radius: 5px; background: rgba(255,255,255,.12); color: #fff; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+  #bar button:hover { background: rgba(255,255,255,.25); }
+  #bar button.x:hover { background: #e5484d; }
+  #bar svg { width: 14px; height: 14px; }
+  body.window.idle, body.window.idle * { cursor: none; }
+  /* full screen on Screen 1 / 2: no cursor, nothing to click */
+  body.screen, body.screen * { cursor: none !important; }
+  body.screen #bar { display: none; }
+</style>
+</head>
+<body class="window">
+  <div id="stage"></div>
+  <div id="cover" class="on"><img id="logo" alt=""></div>
+  <div id="blackout"></div>
+  <div id="bar">
+    <span class="t" id="title">BK Video Player</span>
+    <button id="fsBtn" title="Full screen (double-click the video)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    <button id="closeBtn" class="x" title="Close the video window"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+<script src="output.js"></script>
+</body>
+</html>

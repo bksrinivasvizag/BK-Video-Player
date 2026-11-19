@@ -1,0 +1,594 @@
+// BK Video Player — Electron main process (Windows + macOS)
+const { app, BrowserWindow, ipcMain, dialog, shell, session, globalShortcut, screen, Menu } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const fsp = fs.promises;
+const { pathToFileURL } = require('url');
+const { Media, getFfmpegPath } = require('./media');
+const { YouTube } = require('./youtube');
+
+const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.qt', '.webm', '.mkv', '.ogv', '.ogm', '.avi', '.divx', '.xvid', '.wmv', '.asf',
+  '.flv', '.f4v', '.mpg', '.mpeg', '.mpe', '.m2v', '.vob', '.ts', '.mts', '.m2ts', '.3gp', '.3g2', '.mxf', '.dv', '.rm', '.rmvb']);
+const PIC_EXT = new Set(['.jpg', '.jpeg', '.jfif', '.png', '.webp', '.gif', '.bmp', '.avif']);
+const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'];
+
+const isMac = process.platform === 'darwin';
+const userDir = app.getPath('userData');
+const configFile = path.join(userDir, 'config.json');
+const playlistDir = path.join(userDir, 'playlists');
+
+let win = null;          // control window (library, queue, preview, controls)
+let outWin = null;       // the video itself (a window, or full screen on Screen 1 / 2 / …)
+let outReady = false;
+let outQueue = [];
+let quitting = false;
+let config = {};
+let saveTimer = null;
+let media = null;
+let yt = null;
+let ytLiveTimer = null;
+
+// ---------- config persistence ----------
+function loadConfig() {
+  try { config = JSON.parse(fs.readFileSync(configFile, 'utf8')); } catch { config = {}; }
+}
+function writeConfigNow() {
+  clearTimeout(saveTimer); saveTimer = null;
+  try {
+    fs.mkdirSync(userDir, { recursive: true });
+    fs.writeFileSync(configFile + '.tmp', JSON.stringify(config, null, 2));
+    fs.renameSync(configFile + '.tmp', configFile);
+  } catch (e) { console.error('config save failed', e); }
+}
+function saveConfigSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(writeConfigNow, 400);
+}
+const send = (ch, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch, data); };
+
+// ---------- videos ----------
+function makeTrack(p, root) {
+  const ext = path.extname(p);
+  const r = root || path.dirname(p);
+  const rel = path.relative(r, path.dirname(p));
+  return {
+    path: p,
+    url: pathToFileURL(p).href,
+    name: path.basename(p, ext),
+    ext: ext.slice(1).toUpperCase(),
+    root: r,
+    rootName: path.basename(r) || r,
+    rel: rel === '.' ? '' : rel,
+    kind: isPic(p) ? 'image' : 'video',
+  };
+}
+const isVideo = (p) => VIDEO_EXT.has(path.extname(p).toLowerCase());
+const isPic = (p) => PIC_EXT.has(path.extname(p).toLowerCase());
+// pictures can be switched off in Settings (files added by hand are always accepted)
+const inLibrary = (p) => isVideo(p) || (config.pictures !== false && isPic(p));
+const isMedia = (p) => isVideo(p) || isPic(p);
+
+async function scanFolder(root) {
+  const out = [];
+  async function walk(dir, depth) {
+    if (depth > 25) return;
+    let entries;
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.name.startsWith('.') || e.name.startsWith('$')) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) await walk(full, depth + 1);
+      else if (e.isFile() && inLibrary(e.name)) out.push(makeTrack(full, root));
+    }
+  }
+  await walk(root, 0);
+  const coll = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  out.sort((a, b) => coll.compare(a.rel, b.rel) || coll.compare(a.name, b.name));
+  return out;
+}
+
+// ---------- control window ----------
+function onScreen(b) {
+  return screen.getAllDisplays().some(d => {
+    const a = d.workArea;
+    return b.x < a.x + a.width - 50 && b.x + b.width > a.x + 50 && b.y < a.y + a.height - 50 && b.y + b.height > a.y;
+  });
+}
+function createWindow() {
+  quitting = false;
+  const b = config.bounds || {};
+  let bounds = { width: b.width || 1280, height: b.height || 820, x: b.x, y: b.y };
+  if (bounds.x !== undefined && !onScreen(bounds)) { delete bounds.x; delete bounds.y; }
+
+  win = new BrowserWindow({
+    ...bounds,
+    minWidth: 360,
+    minHeight: 300,
+    title: 'BK Video Player',
+    icon: path.join(__dirname, 'renderer', 'icon.png'),
+    backgroundColor: '#0f1117',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+      autoplayPolicy: 'no-user-gesture-required',
+    },
+  });
+  if (b.maximized) win.maximize();
+
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  // Settings opens as its own movable window
+  win.webContents.setWindowOpenHandler(({ frameName }) => {
+    if (frameName !== 'vpSettings') return { action: 'deny' };
+    return {
+      action: 'allow',
+      overrideBrowserWindowOptions: {
+        parent: win, title: 'Settings — BK Video Player', minWidth: 360, minHeight: 300,
+        autoHideMenuBar: true, backgroundColor: '#171a23', icon: path.join(__dirname, 'renderer', 'icon.png'),
+        minimizable: false, fullscreenable: false,
+        webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+      },
+    };
+  });
+  win.webContents.on('did-create-window', (child) => {
+    child.setMenu(null);
+    child.webContents.setZoomFactor(win.webContents.getZoomFactor());
+  });
+  win.webContents.on('did-finish-load', () => {
+    if (pendingOpen.length) { const f = pendingOpen; pendingOpen = []; setTimeout(() => openFiles(f), 800); }
+  });
+
+  const rememberBounds = () => {
+    if (!win || win.isDestroyed()) return;
+    config.bounds = { ...(win.isMaximized() || win.isFullScreen() ? config.bounds : win.getBounds()), maximized: win.isMaximized() };
+    saveConfigSoon();
+  };
+  win.on('resize', rememberBounds);
+  win.on('move', rememberBounds);
+  win.on('maximize', rememberBounds);
+  win.on('unmaximize', rememberBounds);
+  win.on('close', () => { quitting = true; });
+  win.on('closed', () => { win = null; if (outWin && !outWin.isDestroyed()) outWin.destroy(); });
+}
+
+// =====================================================================
+//  VIDEO SCREEN — plays in a window, or full screen on Screen 1 / 2 / …
+//  Full screen = always on top, no cursor, clicks do nothing (or pass through).
+// =====================================================================
+function displays() {
+  const prim = screen.getPrimaryDisplay();
+  const all = screen.getAllDisplays().slice().sort((a, b) =>
+    (b.id === prim.id) - (a.id === prim.id) || a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y);
+  return all.map((d, i) => ({
+    id: d.id, n: i + 1, primary: d.id === prim.id,
+    label: (d.label && d.label.trim()) || (d.internal ? 'Built-in display' : d.id === prim.id ? 'Main display' : `Display ${i + 1}`),
+    width: Math.round(d.bounds.width * d.scaleFactor), height: Math.round(d.bounds.height * d.scaleFactor),
+    bounds: d.bounds,
+  }));
+}
+// playOn = { mode: 'window' } | { mode: 'screen', id, n }
+let outStatus = { mode: 'window', visible: false };
+let wanted = null;   // a screen that was unplugged — go back to it when it returns
+
+function findDisplay(sel) {
+  const list = displays();
+  return list.find(d => d.id === sel.id) || (sel.n ? list.find(d => d.n === sel.n && d.n > 1) : null) || null;
+}
+function sendStatus() { send('out:status', outStatus); }
+
+function createOutWin() {
+  outReady = false;
+  outWin = new BrowserWindow({
+    width: 960, height: 540, minWidth: 240, minHeight: 135,
+    show: false, frame: false, backgroundColor: '#000000', title: 'BK Video Player — Video',
+    icon: path.join(__dirname, 'renderer', 'icon.png'),
+    fullscreenable: true, enableLargerThanScreen: true, hasShadow: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'output-preload.js'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true,
+      backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required',
+    },
+  });
+  outWin.setMenu(null);
+  outWin.loadFile(path.join(__dirname, 'renderer', 'output.html'));
+  outWin.webContents.on('did-finish-load', () => {
+    outReady = true;
+    outWin.webContents.send('cmd', { cmd: 'settings', ...outSettings() });
+    outWin.webContents.send('cmd', { cmd: 'mode', mode: outStatus.mode });
+    const q = outQueue; outQueue = [];
+    q.forEach(c => outWin.webContents.send('cmd', c));
+  });
+  outWin.on('close', (e) => {
+    if (quitting) return;
+    e.preventDefault();
+    hideOut();
+    send('out:event', { type: 'closed' });
+  });
+  const rememberOut = () => {
+    if (!outWin || outWin.isDestroyed() || outStatus.mode !== 'window' || outWin.isFullScreen() || outWin.isSimpleFullScreen?.()) return;
+    config.outBounds = outWin.getBounds(); saveConfigSoon();
+  };
+  outWin.on('resize', rememberOut);
+  outWin.on('move', rememberOut);
+  outWin.on('closed', () => { outWin = null; outReady = false; });
+  applyPlayOn(false);
+}
+function ensureOut() { if (!outWin || outWin.isDestroyed()) createOutWin(); return outWin; }
+function outCmd(c) {
+  ensureOut();
+  if (outReady) outWin.webContents.send('cmd', c); else outQueue.push(c);
+}
+function outSettings() {
+  return {
+    between: config.between || 'black', logo: config.logo || '', fit: config.fit || 'contain',
+    mouseMode: config.mouseMode || 'lock',
+    transition: config.transition === 'fade' ? 'fade' : 'cut', fadeDur: config.fadeDur || 1,
+    ytBase: yt ? yt.base : '',
+  };
+}
+function showOut() {
+  ensureOut();
+  if (!outWin.isVisible()) {
+    outWin.showInactive();          // never take the keyboard away from the control window
+    if (outStatus.mode === 'screen') placeOnScreen();
+  }
+  outStatus.visible = true; sendStatus();
+}
+function hideOut() {
+  if (outWin && !outWin.isDestroyed()) {
+    if (isMac && outWin.isSimpleFullScreen()) outWin.setSimpleFullScreen(false);
+    if (outWin.isFullScreen()) outWin.setFullScreen(false);
+    outWin.hide();
+  }
+  outStatus.visible = false; sendStatus();
+}
+function windowBounds() {
+  let b = config.outBounds;
+  if (b && onScreen(b)) return b;
+  const d = win ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay();
+  const w = Math.min(960, Math.round(d.workArea.width * 0.6)), h = Math.round(w * 9 / 16);
+  return { x: d.workArea.x + Math.round((d.workArea.width - w) / 2), y: d.workArea.y + Math.round((d.workArea.height - h) / 2), width: w, height: h };
+}
+function placeOnScreen() {
+  const d = findDisplay(outStatus);
+  if (!d || !outWin) return;
+  const b = d.bounds;
+  if (isMac) {
+    if (outWin.isSimpleFullScreen()) outWin.setSimpleFullScreen(false);
+    outWin.setBounds(b);
+    outWin.setSimpleFullScreen(true);     // covers the menu bar and Dock without opening a new Space
+  } else {
+    outWin.setBounds(b);
+    setTimeout(() => { if (outWin && !outWin.isDestroyed() && outStatus.mode === 'screen') outWin.setBounds(b); }, 80);   // screens with different scaling
+  }
+}
+function applyFlags() {
+  if (!outWin || outWin.isDestroyed()) return;
+  const screenMode = outStatus.mode === 'screen';
+  const mm = config.mouseMode || 'lock';
+  if (screenMode) {
+    outWin.setAlwaysOnTop(true, 'screen-saver');
+    if (isMac) outWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    outWin.setSkipTaskbar(true);
+    outWin.setFocusable(false);                         // clicks never take focus from the control window
+    outWin.setIgnoreMouseEvents(mm === 'pass');
+    outWin.setResizable(false);
+  } else {
+    outWin.setIgnoreMouseEvents(false);
+    outWin.setFocusable(true);
+    outWin.setSkipTaskbar(false);
+    outWin.setResizable(true);
+    if (isMac) outWin.setVisibleOnAllWorkspaces(false);
+    outWin.setAlwaysOnTop(!!config.keepOnTop, 'floating');
+  }
+}
+function applyPlayOn(notify = true) {
+  const want = config.playOn || { mode: 'window' };
+  let d = want.mode === 'screen' ? findDisplay(want) : null;
+  if (want.mode === 'screen' && !d) { wanted = want; }
+  const coversApp = !!(d && win && !win.isDestroyed() && screen.getDisplayMatching(win.getBounds()).id === d.id);
+  outStatus = d ? { mode: 'screen', id: d.id, n: d.n, label: d.label, visible: outStatus.visible, coversApp }
+                : { mode: 'window', visible: outStatus.visible, missing: want.mode === 'screen' ? want.n : undefined };
+  if (!outWin || outWin.isDestroyed()) { if (notify) sendStatus(); return; }
+  if (outStatus.mode === 'screen') {
+    applyFlags();
+    if (outWin.isVisible()) placeOnScreen();
+  } else {
+    if (isMac && outWin.isSimpleFullScreen()) outWin.setSimpleFullScreen(false);
+    if (outWin.isFullScreen()) outWin.setFullScreen(false);
+    applyFlags();
+    outWin.setBounds(windowBounds());
+  }
+  if (outReady) outWin.webContents.send('cmd', { cmd: 'mode', mode: outStatus.mode });
+  if (notify) sendStatus();
+}
+function setPlayOn(sel) {
+  wanted = null;
+  if (sel.mode === 'screen') {
+    const d = findDisplay(sel);
+    config.playOn = d ? { mode: 'screen', id: d.id, n: d.n } : { mode: 'window' };
+  } else config.playOn = { mode: 'window' };
+  saveConfigSoon();
+  applyPlayOn();
+  return outStatus;
+}
+function onDisplaysChanged() {
+  const list = displays();
+  // the screen we were showing on was unplugged → keep playing in a window
+  if (outStatus.mode === 'screen' && !list.some(d => d.id === outStatus.id)) {
+    wanted = config.playOn;
+    applyPlayOn();
+    send('out:event', { type: 'screenLost', n: wanted && wanted.n });
+  } else if (wanted) {
+    const d = findDisplay(wanted);
+    if (d) { config.playOn = { mode: 'screen', id: d.id, n: d.n }; wanted = null; applyPlayOn(); send('out:event', { type: 'screenBack', n: d.n }); }
+  } else if (outStatus.mode === 'screen' && outWin && outWin.isVisible()) placeOnScreen();
+  send('displays:changed', list.map(({ bounds, ...d }) => d));
+  sendStatus();
+}
+
+// ---------- global shortcuts (work while the app is in the background) ----------
+const GLOBAL_KEYS = {
+  'CommandOrControl+Alt+Space': 'toggle',
+  'CommandOrControl+Alt+Right': 'next',
+  'CommandOrControl+Alt+Left': 'prev',
+  'CommandOrControl+Alt+Up': 'volUp',
+  'CommandOrControl+Alt+Down': 'volDown',
+  'CommandOrControl+Alt+B': 'black',
+  'CommandOrControl+Alt+W': 'toWindow',
+  'CommandOrControl+Alt+T': 'take',
+};
+function applyGlobalShortcuts(enabled) {
+  globalShortcut.unregisterAll();
+  if (!enabled) return;
+  for (const [acc, cmd] of Object.entries(GLOBAL_KEYS)) {
+    try { globalShortcut.register(acc, () => send('command', cmd)); } catch {}
+  }
+}
+
+// ---------- IPC ----------
+ipcMain.handle('config:get', () => config);
+ipcMain.on('config:set', (_e, partial) => { Object.assign(config, partial); saveConfigSoon(); });
+
+ipcMain.handle('folders:pick', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Add video folders', properties: ['openDirectory', 'multiSelections'] });
+  return r.canceled ? [] : r.filePaths;
+});
+ipcMain.handle('library:scan', async (_e, root) => {
+  try { if (!(await fsp.stat(root)).isDirectory()) return null; } catch { return null; }   // drive / folder not available
+  return scanFolder(root);
+});
+ipcMain.handle('tracks:fromPaths', async (_e, paths) => {
+  const out = [];
+  for (const p of paths || []) {
+    try { if ((await fsp.stat(p)).isFile() && isMedia(p)) out.push(makeTrack(p)); } catch {}
+  }
+  return out;
+});
+// dropped items: folders become library folders, files go to the queue
+ipcMain.handle('paths:classify', async (_e, paths) => {
+  const folders = [], tracks = [];
+  for (const p of paths || []) {
+    try {
+      const st = await fsp.stat(p);
+      if (st.isDirectory()) folders.push(p);
+      else if (st.isFile() && isMedia(p)) tracks.push(makeTrack(p));
+    } catch {}
+  }
+  return { folders, tracks };
+});
+ipcMain.handle('shell:reveal', (_e, p) => shell.showItemInFolder(p));
+ipcMain.handle('display:info', () => {
+  const d = win ? screen.getDisplayMatching(win.getBounds()) : screen.getPrimaryDisplay();
+  return { width: d.workAreaSize.width, height: d.workAreaSize.height, scale: d.scaleFactor };
+});
+ipcMain.handle('shell:openFolder', (_e, p) => shell.openPath(p));
+
+// start with Windows / open at login (same registry name the installer uses)
+const LOGIN_OPTS = process.platform === 'win32' ? { name: 'BK Video Player' } : {};
+ipcMain.handle('login:get', () => app.getLoginItemSettings(LOGIN_OPTS).openAtLogin);
+ipcMain.handle('login:set', (_e, on) => { app.setLoginItemSettings({ ...LOGIN_OPTS, openAtLogin: !!on }); return true; });
+
+// watch library folders so new / removed videos show up without a manual rescan
+const watchers = new Map();
+const watchTimers = new Map();
+ipcMain.handle('library:watch', (_e, roots) => {
+  roots = Array.isArray(roots) ? roots : [];
+  for (const [r, w] of watchers) if (!roots.includes(r)) { try { w.close(); } catch {} watchers.delete(r); }
+  for (const r of roots) {
+    if (watchers.has(r)) continue;
+    try {
+      const w = fs.watch(r, { recursive: true }, (_type, file) => {
+        const f = file ? String(file) : '';
+        if (f && path.extname(f) && !inLibrary(f)) return;
+        clearTimeout(watchTimers.get(r));
+        watchTimers.set(r, setTimeout(() => { watchTimers.delete(r); send('library:changed', r); }, 2000));
+      });
+      w.on('error', () => { try { w.close(); } catch {} watchers.delete(r); });
+      watchers.set(r, w);
+    } catch { /* folder missing or not watchable (e.g. some network drives) */ }
+  }
+  return true;
+});
+ipcMain.handle('shortcuts:set', (_e, enabled) => { applyGlobalShortcuts(enabled); return true; });
+
+// playlists (stored as JSON in the app's data folder)
+const safeName = (n) => String(n).replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 100) || 'Playlist';
+ipcMain.handle('playlists:list', async () => {
+  await fsp.mkdir(playlistDir, { recursive: true });
+  const files = (await fsp.readdir(playlistDir)).filter(f => f.endsWith('.json'));
+  const list = [];
+  for (const f of files) {
+    try {
+      const d = JSON.parse(await fsp.readFile(path.join(playlistDir, f), 'utf8'));
+      list.push({ name: d.name || f.slice(0, -5), count: (d.paths || []).length, saved: d.saved || 0 });
+    } catch {}
+  }
+  return list.sort((a, b) => b.saved - a.saved);
+});
+ipcMain.handle('playlists:save', async (_e, name, paths, starts) => {
+  await fsp.mkdir(playlistDir, { recursive: true });
+  await fsp.writeFile(path.join(playlistDir, safeName(name) + '.json'), JSON.stringify({ name, saved: Date.now(), paths, starts }, null, 2));
+  return true;
+});
+ipcMain.handle('playlists:load', async (_e, name) => {
+  const d = JSON.parse(await fsp.readFile(path.join(playlistDir, safeName(name) + '.json'), 'utf8'));
+  const out = [];
+  for (const [k, p] of (d.paths || []).entries()) {
+    try { await fsp.access(p); const t = makeTrack(p); if (d.starts && d.starts[k]) t.startAt = d.starts[k]; out.push(t); } catch {}
+  }
+  return { tracks: out, missing: (d.paths || []).length - out.length };
+});
+ipcMain.handle('playlists:delete', async (_e, name) => {
+  await fsp.unlink(path.join(playlistDir, safeName(name) + '.json')).catch(() => {});
+  return true;
+});
+
+// M3U import / export
+ipcMain.handle('m3u:export', async (_e, paths, suggested) => {
+  const r = await dialog.showSaveDialog(win, {
+    title: 'Export playlist', defaultPath: safeName(suggested || 'Playlist') + '.m3u8',
+    filters: [{ name: 'M3U Playlist', extensions: ['m3u8', 'm3u'] }],
+  });
+  if (r.canceled || !r.filePath) return false;
+  await fsp.writeFile(r.filePath, '#EXTM3U\n' + paths.join('\n') + '\n', 'utf8');
+  return true;
+});
+ipcMain.handle('m3u:import', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Import playlist', properties: ['openFile'],
+    filters: [{ name: 'M3U Playlist', extensions: ['m3u8', 'm3u'] }],
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const file = r.filePaths[0];
+  const base = path.dirname(file);
+  const lines = (await fsp.readFile(file, 'utf8')).split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+  const out = [];
+  for (let l of lines) {
+    if (l.startsWith('file://')) { try { l = require('url').fileURLToPath(l); } catch { continue; } }
+    const p = path.isAbsolute(l) ? l : path.resolve(base, l);
+    try { await fsp.access(p); if (isMedia(p)) out.push(makeTrack(p)); } catch {}
+  }
+  return { name: path.basename(file, path.extname(file)), tracks: out, missing: lines.length - out.length };
+});
+
+// ---- media: details, thumbnails, conversion ----
+ipcMain.handle('media:info', (_e, p, urgent) => media.getInfo(p, urgent));
+ipcMain.handle('media:prepare', (_e, p, opts) => media.prepare(p, opts || {}));
+ipcMain.handle('media:caps', (_e, caps) => { Object.assign(media.caps, caps || {}); return { ffmpeg: media.available }; });
+ipcMain.handle('media:cacheSize', () => media.cacheSize());
+ipcMain.handle('media:clearCache', () => media.clearCache());
+
+// ---- YouTube ----
+const ytDefaultDir = () => path.join(app.getPath('videos'), 'BK Video Player', 'YouTube');
+ipcMain.handle('yt:base', () => (yt ? yt.base : ''));
+ipcMain.handle('yt:resolve', (_e, link) => yt.resolve(link));
+ipcMain.handle('yt:download', (_e, link, opts) => yt.download(link, { dir: (opts && opts.dir) || ytDefaultDir(), quality: opts && opts.quality }));
+ipcMain.handle('yt:cancel', (_e, job) => yt.cancel(job));
+ipcMain.handle('yt:defaultDir', () => ytDefaultDir());
+ipcMain.handle('yt:pickDir', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Folder for YouTube downloads', properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled ? '' : r.filePaths[0];
+});
+ipcMain.handle('yt:status', async () => ({ installed: yt.installed, version: await yt.version().catch(() => '') }));
+ipcMain.handle('yt:update', async () => { try { return await yt.update(); } catch (e) { return e.message; } });
+
+// ---- video screen ----
+ipcMain.on('out:cmd', (_e, c) => {
+  if (!c) return;
+  if (c.cmd === 'load' && c.autoplay !== false) showOut();
+  if (c.cmd === 'play') showOut();
+  outCmd(c);
+});
+ipcMain.handle('out:playOn', (_e, sel) => setPlayOn(sel || { mode: 'window' }));
+ipcMain.handle('out:status', () => outStatus);
+ipcMain.handle('out:show', () => { showOut(); return outStatus; });
+ipcMain.handle('out:hide', () => { hideOut(); return outStatus; });
+ipcMain.handle('displays:list', () => displays().map(({ bounds, ...d }) => d));
+ipcMain.handle('out:settings', (_e, s) => {
+  for (const k of ['between', 'logo', 'fit', 'mouseMode', 'keepOnTop', 'transition', 'fadeDur']) if (s && k in s) config[k] = s[k];
+  saveConfigSoon();
+  applyFlags();
+  if (outReady) outWin.webContents.send('cmd', { cmd: 'settings', ...outSettings() });
+  return true;
+});
+ipcMain.handle('dialog:pickImage', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose a picture to show between videos', properties: ['openFile'], filters: [{ name: 'Pictures', extensions: IMAGE_EXT }] });
+  return r.canceled || !r.filePaths[0] ? '' : pathToFileURL(r.filePaths[0]).href;
+});
+// from the video screen
+ipcMain.on('outwin:event', (_e, ev) => {
+  if (ev && ev.type === 'ytLive') {
+    clearInterval(ytLiveTimer); ytLiveTimer = null;
+    if (ev.on) ytLiveTimer = setInterval(async () => {
+      if (!outWin || outWin.isDestroyed() || !outWin.isVisible()) return;
+      try { const img = await outWin.webContents.capturePage(); send('out:frame', img.resize({ width: 192 }).toDataURL()); } catch {}
+    }, 1000);
+    return;
+  }
+  send('out:event', ev);
+});
+ipcMain.on('outwin:frame', (_e, url) => send('out:frame', url));
+ipcMain.on('outwin:key', (_e, k) => send('out:key', k));
+ipcMain.on('outwin:ctl', (_e, action) => {
+  if (!outWin || outStatus.mode !== 'window') return;
+  if (action === 'close') { hideOut(); send('out:event', { type: 'closed' }); }
+  if (action === 'fullscreen') {
+    if (isMac) outWin.setSimpleFullScreen(!outWin.isSimpleFullScreen());
+    else outWin.setFullScreen(!outWin.isFullScreen());
+  }
+  if (action === 'exitFullscreen') {
+    if (isMac && outWin.isSimpleFullScreen()) outWin.setSimpleFullScreen(false);
+    if (outWin.isFullScreen()) outWin.setFullScreen(false);
+  }
+});
+
+// ---------- only one copy of the app; extra launches hand their files to it ----------
+let pendingOpen = [];
+const videoArgs = (argv) => argv.filter(a => a && !a.startsWith('-') && isMedia(a) && fs.existsSync(a));
+function openFiles(paths) {
+  const files = videoArgs(paths);
+  if (!files.length) return;
+  if (win && !win.isDestroyed() && !win.webContents.isLoading()) send('open-files', files.map(p => makeTrack(p)));
+  else pendingOpen.push(...files);
+}
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  return;
+}
+app.on('second-instance', (_e, argv) => {
+  if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+  openFiles(argv.slice(1));
+});
+app.on('open-file', (e, p) => { e.preventDefault(); openFiles([p]); });   // macOS
+pendingOpen = videoArgs(process.argv.slice(1));
+
+// ---------- app lifecycle ----------
+app.whenReady().then(async () => {
+  loadConfig();
+  if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+
+  // allow the pages to see sound output device names and switch sound cards
+  session.defaultSession.setPermissionCheckHandler(() => true);
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, cb) => cb(true));
+
+  media = new Media(userDir, (ev) => send('media:progress', ev));
+  yt = new YouTube(userDir, getFfmpegPath, (ev) => send('yt:progress', ev));
+  await yt.startServer(path.join(__dirname, 'renderer', 'yt.html'));
+  // keep the YouTube downloader up to date (YouTube changes often)
+  setTimeout(() => { if (yt.installed) yt.update().catch(() => {}); }, 60000);
+  createWindow();
+  applyGlobalShortcuts(config.globalShortcuts !== false);
+  screen.on('display-added', () => setTimeout(onDisplaysChanged, 500));
+  screen.on('display-removed', () => setTimeout(onDisplaysChanged, 300));
+  screen.on('display-metrics-changed', () => setTimeout(onDisplaysChanged, 300));
+
+  app.on('activate', () => { if (!win) createWindow(); });
+});
+
+app.on('before-quit', () => { quitting = true; writeConfigNow(); media && media.killAll(); yt && yt.killAll(); });
+app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

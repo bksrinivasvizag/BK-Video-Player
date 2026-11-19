@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src 'self' file: blob:; img-src 'self' data: file: https://i.ytimg.com; frame-src http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>BK Video Player</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app" class="theme-studio ui-broadcast">
+
+  <header class="toolbar">
+    <div class="brand"><i data-icon="film"></i><span>BK Video Player</span></div>
+    <div class="spacer"></div>
+    <span class="status-pill" id="outPill" title="Where the video is playing"></span>
+    <span class="status-pill lock" id="lockPill" hidden><i data-icon="lock"></i><span id="lockText">Mouse locked</span></span>
+    <label class="theme-pick ui-pick" title="Choose the layout of the player">
+      <span>Layout</span>
+      <select id="uiSelect">
+        <option value="standard">A · Standard</option>
+        <option value="broadcast">B · Studio (Preview + Program)</option>
+        <option value="simple">C · Simple (picture tiles)</option>
+      </select>
+    </label>
+    <label class="theme-pick" title="Change the look of the player">
+      <span>Theme</span>
+      <select id="themeSelect">
+        <option value="midnight">Midnight</option>
+        <option value="studio">Studio</option>
+        <option value="serene">Serene</option>
+        <option value="serene-dark">Serene Dark</option>
+      </select>
+    </label>
+    <button id="settingsBtn" class="icon-btn" title="Settings"><i data-icon="gear"></i></button>
+  </header>
+
+  <main id="split" class="split">
+    <!-- LEFT BOX: folders (top) + search (bottom) -->
+    <section class="box left" id="leftBox">
+      <div class="pane folders-pane" id="foldersPane">
+        <div class="hdr">
+          <span class="hdr-title">Video Folders</span>
+          <div class="hdr-actions">
+            <button id="rescanBtn" class="icon-btn" title="Rescan all folders"><i data-icon="refresh"></i></button>
+            <button id="addFolderBtn" class="text-btn" title="Add folders"><i data-icon="plus"></i><span>Add</span></button>
+          </div>
+        </div>
+        <div class="list" id="folderList"></div>
+      </div>
+
+      <div class="splitter h" id="leftSplitter" title="Drag to resize"></div>
+
+      <div class="pane search-pane">
+        <div class="hdr">
+          <span class="hdr-title" id="resultsTitle">Videos</span>
+          <div class="hdr-actions">
+            <span class="kind-filter" id="kindFilter" title="Show videos, pictures or both"><button data-k="all" class="on">All</button><button data-k="video">Videos</button><button data-k="image">Pictures</button></span>
+            <button id="addAllBtn" class="text-btn" title="Add every video shown to the queue"><i data-icon="plus"></i><span>Add all</span></button>
+          </div>
+        </div>
+        <div class="list" id="resultsList"></div>
+        <div class="search">
+          <i data-icon="search"></i>
+          <input id="searchInput" type="search" placeholder="Search videos and pictures in selected folders…" spellcheck="false">
+        </div>
+      </div>
+    </section>
+
+    <div class="splitter v" id="mainSplitter" title="Drag to resize"></div>
+
+    <!-- RIGHT BOX: preview (top) + queue + player controls (bottom) -->
+    <section class="box right" id="rightBox">
+      <div class="pane pv-pane" id="pvPane">
+        <div class="hdr">
+          <span class="hdr-title" id="pvTitle">Up next · Preview</span>
+          <div class="hdr-actions">
+            <button id="pvBackBtn" class="text-btn" title="Show the next video again" hidden><i data-icon="reset"></i><span>Back to next</span></button>
+            <button id="pvListenBtn" class="text-btn toggle quiet" title="Hear the preview on the preview sound output (for example headphones). The audience doesn't hear it."><i data-icon="headphones"></i><span>Listen</span></button>
+          </div>
+        </div>
+        <div class="pv-body">
+          <div class="pv-col">
+            <div class="pv-frame" id="pvFrame">
+              <video id="pvVideo" muted playsinline preload="auto"></video>
+              <img id="pvImg" class="pv-img" alt="">
+              <span class="pv-tag" id="pvTag"></span>
+              <span class="pv-tc" id="pvTc"></span>
+              <button class="pv-playbtn" id="pvPlayBtn" title="Play the preview (only you see it)"><i data-icon="play"></i></button>
+              <div class="pv-wait" id="pvWait" hidden><span id="pvWaitText">Preparing…</span><div class="pv-prog"><i id="pvProg"></i></div></div>
+              <div class="pv-empty" id="pvEmpty"><i data-icon="film"></i><span>Nothing up next</span></div>
+            </div>
+            <div class="pv-hint">Start from here</div>
+            <input type="range" id="pvSeek" class="range" min="0" max="1000" value="0" step="1" title="Drag to choose where this video starts">
+            <div class="mon-cap"><span class="mc-name" id="pvCapName"></span><span class="mc-in" id="pvCapIn" title="Where this video starts — click to start from the beginning"></span></div>
+          </div>
+          <div class="take-col" id="takeCol">
+            <button class="tk" id="takeBtn" title="Show the preview on the screen now (T)"><i data-icon="take"></i><b>TAKE</b><small>cut to preview</small></button>
+            <div class="tk-seg" title="How TAKE changes the picture: CUT = instant, FADE = smooth crossfade (Q)"><button id="cutBtn" class="on">CUT</button><button id="mixBtn">FADE</button></div>
+            <button class="tk-small on" id="autoBtn" title="AUTO: play the next item by itself when one ends. Off: wait for TAKE.">AUTO</button>
+            <button class="tk-small" id="blackBtn2" title="Black screen (B) — hides the picture, the sound keeps playing">BLACK</button>
+          </div>
+          <div class="pgm-col" id="pgmCol">
+            <div class="pv-frame pgm-frame empty" id="pgmFrame">
+              <video id="pgmVideo" muted playsinline preload="auto"></video>
+              <img id="pgmImg" class="pv-img" alt="">
+              <span class="pv-tag pgm-tag" id="pgmTag">PROGRAM</span>
+              <span class="pv-tc" id="pgmTc"></span>
+              <div class="pgm-cover" id="pgmCover"></div>
+              <div class="pgm-black">BLACK</div>
+              <div class="pv-empty"><i data-icon="monitor"></i><span>Nothing on the screen</span></div>
+            </div>
+            <div class="pgm-bar"><i id="pgmBar"></i></div>
+            <div class="mon-cap"><span class="mc-name" id="pgmCapName"></span><span class="mc-in" id="pgmCapLeft"></span></div>
+          </div>
+          <div class="pv-info">
+            <div class="sub" id="pvLabel">Next video</div>
+            <div class="pv-name" id="pvName">Add videos to the queue</div>
+            <div class="sub pv-meta" id="pvMeta"></div>
+            <div class="pv-start" id="pvStart" title="Move the head under the preview to change this"><i data-icon="flag"></i><span>Will start at</span><b id="pvStartTime">0:00</b></div>
+            <div class="pv-start" id="pvPicDur" hidden title="How long this picture stays on the screen"><i data-icon="clock"></i><span>Show for</span>
+              <select id="pvDurSel">
+                <option value="">Default</option><option value="5">5 s</option><option value="8">8 s</option><option value="10">10 s</option><option value="15">15 s</option>
+                <option value="20">20 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="300">5 min</option><option value="0">Until I press Next</option>
+              </select>
+            </div>
+            <div class="pv-btns">
+              <button id="pvFromStart" class="btn" title="Start this video from the beginning"><i data-icon="reset"></i><span>From the start</span></button>
+              <button id="pvAddBtn" class="btn" title="Add this video to the queue" hidden><i data-icon="plus"></i><span>Add to queue</span></button>
+              <button id="pvPlayNow" class="btn primary" title="Show this video on the screen now"><i data-icon="play"></i><span>Play now</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="pane queue-pane">
+        <div class="hdr">
+          <span class="hdr-title" id="queueTitle">Queue</span>
+          <div class="hdr-actions">
+            <button id="ytBtn" class="text-btn yt-btn" title="Add from YouTube — stream or download"><i data-icon="youtube"></i><span>YouTube</span></button>
+            <button id="savePlBtn" class="icon-btn" title="Save queue as playlist"><i data-icon="save"></i></button>
+            <button id="loadPlBtn" class="icon-btn" title="Playlists"><i data-icon="list"></i></button>
+            <button id="clearBtn" class="icon-btn" title="Clear queue"><i data-icon="trash"></i></button>
+          </div>
+        </div>
+        <div class="list" id="queueList"></div>
+      </div>
+
+      <div class="ctrl">
+        <div class="np">
+          <div class="art live" id="art" title="What is on the video screen right now"><i data-icon="film"></i><img id="liveImg" alt=""><span class="live-badge" id="liveBadge" hidden>LIVE</span></div>
+          <div class="np-text">
+            <div id="npTitle" class="np-title">Nothing playing</div>
+            <div id="npSub" class="sub">Add videos from the left to start</div>
+          </div>
+          <span class="fmt" id="npFmt"></span>
+          <button id="favBtn" class="icon-btn toggle fav-btn" title="Favourite (F)" disabled><i data-icon="heart"></i></button>
+        </div>
+
+        <div class="seek-row">
+          <span id="curTime" class="time">0:00</span>
+          <input type="range" id="seek" class="range" min="0" max="1000" value="0" step="1">
+          <span id="durTime" class="time time-toggle" title="Click to change how times are shown">0:00</span>
+        </div>
+
+        <div class="btn-row">
+          <div class="group mode-g">
+            <button id="shuffleBtn" class="icon-btn toggle" title="Shuffle (S)"><i data-icon="shuffle"></i></button>
+            <button id="loopAllBtn" class="mode-btn toggle" title="Loop all (repeat the whole queue)"><i data-icon="repeat"></i><span>All</span></button>
+            <button id="loopOneBtn" class="mode-btn toggle" title="Loop one (repeat the current video)"><i data-icon="repeat1"></i><span>One</span></button>
+            <button id="seamlessBtn" class="mode-btn toggle" title="Seamless — no black gap when looping or going to the next video / picture"><i data-icon="infinity"></i><span>Seamless</span></button>
+          </div>
+          <div class="group transport">
+            <button id="prevBtn" class="icon-btn" title="Previous (Ctrl/⌘ + ←)"><i data-icon="prev"></i></button>
+            <button id="stopBtn" class="icon-btn" title="Stop"><i data-icon="stop"></i></button>
+            <button id="playBtn" class="play" title="Play / Pause (Space)"><i data-icon="play"></i></button>
+            <button id="fadeBtn" class="icon-btn" title="Fade out and stop"><i data-icon="fade"></i></button>
+            <button id="nextBtn" class="icon-btn" title="Next (Ctrl/⌘ + →)"><i data-icon="next"></i></button>
+          </div>
+          <div class="group vol-g">
+            <button id="muteBtn" class="icon-btn" title="Mute (M)"><i data-icon="vol"></i></button>
+            <input type="range" id="volume" class="range vol" min="0" max="100" value="80">
+          </div>
+        </div>
+
+        <div class="out-row">
+          <span class="out-dev">
+            <i data-icon="speaker"></i>
+            <span class="out-label">Sound output</span>
+            <select id="outputSelect" title="Choose which sound card / speaker plays the sound"></select>
+            <button id="refreshDevBtn" class="icon-btn small" title="Refresh device list"><i data-icon="refresh"></i></button>
+          </span>
+          <span class="out-sep" id="outSep1"></span>
+          <span class="play-on" id="playOnBox">
+            <i data-icon="monitor"></i>
+            <span class="out-label">Play on</span>
+            <select id="playOnSelect" title="Where the video plays: a window, or full screen on a screen"></select>
+            <button id="blackBtn" class="icon-btn small toggle" title="Black screen (B) — hides the picture, the sound keeps playing"><i data-icon="screenOff"></i></button>
+          </span>
+          <span class="out-sep" id="outSep"></span>
+          <label class="mini" id="speedMini" title="Playback speed"><i data-icon="speed"></i>
+            <select id="speedSel">
+              <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="0.9">0.9×</option><option value="1" selected>1×</option>
+              <option value="1.1">1.1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option>
+            </select>
+          </label>
+          <label class="mini" id="sleepMini" title="Sleep timer"><i data-icon="moon"></i>
+            <select id="sleepSel">
+              <option value="0">Off</option><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option>
+              <option value="30">30 min</option><option value="45">45 min</option><option value="60">1 hour</option><option value="90">1½ hours</option>
+              <option value="120">2 hours</option><option value="end">After this video</option>
+            </select>
+            <span id="sleepLeft" class="sleep-left"></span>
+          </label>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Settings -->
+  <div class="modal floating" id="settingsModal" hidden>
+    <div class="dialog">
+      <div class="dlg-hdr" title="Drag to move"><span>Settings<span class="drag-hint">drag to move</span></span><button class="icon-btn" data-close><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <h4>Layout</h4>
+        <div class="theme-cards ui-cards" id="uiCards">
+          <button data-ui="standard"><div class="sw sw-ui-a"><b></b><b><i></i><i></i></b></div><span>A · Standard</span><small>Preview above the queue</small></button>
+          <button data-ui="broadcast"><div class="sw sw-ui-b"><b></b><b><i></i><i></i></b></div><span>B · Studio</span><small>Preview + Program, TAKE</small></button>
+          <button data-ui="simple"><div class="sw sw-ui-c"><b></b><b><i></i><i></i></b></div><span>C · Simple</span><small>Picture tiles, big preview</small></button>
+        </div>
+        <label class="set-row check"><input type="checkbox" id="autoChk" checked> Play the next item by itself when one ends (AUTO)</label>
+
+        <h4>Theme</h4>
+        <div class="theme-cards" id="themeCards">
+          <button data-theme="midnight"><div class="sw sw-midnight"><b></b><b></b></div><span>Midnight</span><small>Modern dark</small></button>
+          <button data-theme="studio"><div class="sw sw-studio"><b></b><b></b></div><span>Studio</span><small>Pro / broadcast</small></button>
+          <button data-theme="serene"><div class="sw sw-serene"><b></b><b></b></div><span>Serene</span><small>Soft light</small></button>
+          <button data-theme="serene-dark"><div class="sw sw-serene-dark"><b></b><b></b></div><span>Serene Dark</span><small>Soft dark</small></button>
+        </div>
+
+        <h4>Video screen</h4>
+        <label class="set-row">Play on <select id="playOnSelect2" title="Where the video plays"></select></label>
+        <label class="set-row">Mouse on the video screen
+          <select id="mouseMode" title="Only for Screen 1 / Screen 2 (full screen)">
+            <option value="lock">Locked — cursor hidden, clicks do nothing</option>
+            <option value="pass">Pass-through — clicks go to the window behind</option>
+          </select>
+        </label>
+        <label class="set-row">Between videos / when stopped, show
+          <select id="betweenSel">
+            <option value="black">A black screen</option>
+            <option value="hold">The last picture of the video</option>
+            <option value="logo">A picture of my choice</option>
+          </select>
+        </label>
+        <div class="set-row inline" id="logoRow">
+          <button id="logoBtn">Choose picture…</button>
+          <span class="sub" id="logoName">No picture chosen</span>
+          <button id="logoClear" class="icon-btn small" title="Remove the picture"><i data-icon="x"></i></button>
+        </div>
+        <label class="set-row">Picture size
+          <select id="fitSel">
+            <option value="contain">Fit (whole picture, black bars if needed)</option>
+            <option value="cover">Fill (no black bars, edges may be cut)</option>
+            <option value="fill">Stretch to the screen</option>
+          </select>
+        </label>
+        <label class="set-row">Change from one video to the next (TAKE, Next, AUTO)
+          <select id="transSel">
+            <option value="cut">Cut — instant</option>
+            <option value="fade:0.5">Fade — ½ second</option>
+            <option value="fade:1">Fade — 1 second</option>
+            <option value="fade:2">Fade — 2 seconds</option>
+            <option value="fade:3">Fade — 3 seconds</option>
+          </select>
+        </label>
+        <label class="set-row check"><input type="checkbox" id="keepOnTop"> Keep the video window on top of other windows (Window mode)</label>
+        <label class="set-row check"><input type="checkbox" id="seamlessChk"> Seamless — no black gap when looping or going to the next item (the next one is loaded in advance)</label>
+
+        <h4>Pictures</h4>
+        <label class="set-row check"><input type="checkbox" id="picturesChk" checked> Show pictures (JPG, PNG, WebP, GIF…) in the library</label>
+        <label class="set-row">Show each picture for
+          <select id="imageSecs">
+            <option value="5">5 seconds</option><option value="8">8 seconds</option><option value="10">10 seconds</option><option value="15">15 seconds</option>
+            <option value="20">20 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option><option value="120">2 minutes</option><option value="300">5 minutes</option>
+            <option value="0">Until I press Next</option>
+          </select>
+        </label>
+
+        <h4>Display</h4>
+        <label class="set-row">Interface size
+          <select id="uiZoom" title="Make everything smaller or larger (Ctrl + / Ctrl − / Ctrl 0)">
+            <option value="auto">Auto (fit my screen)</option>
+            <option value="0.75">75%</option><option value="0.8">80%</option><option value="0.85">85%</option><option value="0.9">90%</option>
+            <option value="1">100%</option><option value="1.1">110%</option><option value="1.25">125%</option><option value="1.5">150%</option>
+          </select>
+        </label>
+
+        <h4>Show / hide</h4>
+        <div id="showChecks" class="show-checks"></div>
+        <div class="set-row"><button id="showAllBtn" class="link-btn">Show everything</button></div>
+
+        <h4>Sound</h4>
+        <label class="set-row">Sound output <select id="outputSelect2"></select></label>
+        <label class="set-row">Preview sound (Listen)
+          <select id="cueSelect" title="Second sound card or headphones used to hear the preview"></select>
+        </label>
+        <label class="set-row">Preview volume <input type="range" id="cueVol" class="range vol" min="0" max="100" value="80"></label>
+
+        <h4>YouTube</h4>
+        <div class="set-row inline"><span class="sub" id="ytDirName">Downloads folder: …</span><button id="ytDirBtn">Change…</button></div>
+        <label class="set-row">Download quality
+          <select id="ytQuality"><option value="720">720p</option><option value="1080">1080p (Full HD)</option><option value="best">Best available</option></select>
+        </label>
+        <label class="set-row check"><input type="checkbox" id="ytLibrary" checked> Show downloaded YouTube videos in the library</label>
+        <div class="set-row inline"><span class="sub" id="ytInfo">YouTube downloader: …</span><button id="ytUpdateBtn">Update</button></div>
+
+        <h4>Video formats</h4>
+        <label class="set-row check"><input type="checkbox" id="prepareAhead" checked> Prepare videos as soon as they are added to the queue (AVI, WMV, FLV, MPEG…)</label>
+        <div class="set-row inline">
+          <span class="sub" id="cacheInfo">Converted copies: …</span>
+          <button id="cacheClear">Clear</button>
+        </div>
+        <div class="set-row"><span class="sub" id="ffmpegInfo"></span></div>
+
+        <h4>Playback</h4>
+        <label class="set-row">Times around the progress bar
+          <select id="timeMode">
+            <option value="left">1:37 ··· −3:12 (played, time left)</option>
+            <option value="both">1:37 / 4:49 ··· −3:12 (played / full length, time left)</option>
+            <option value="total">1:37 ··· 4:49 (played, full length)</option>
+          </select>
+        </label>
+        <label class="set-row">Fade-out length
+          <select id="fadeLen"><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option><option value="8">8 s</option></select>
+        </label>
+        <label class="set-row">Double-click a video in the queue
+          <select id="dblMode"><option value="top">Play it and move it to the top</option><option value="inplace">Play it where it is</option></select>
+        </label>
+        <label class="set-row check"><input type="checkbox" id="resumeLong" checked> Remember where I stopped in long videos (10 min or more)</label>
+        <label class="set-row check"><input type="checkbox" id="startLogin"> <span id="startLoginLabel">Open BK Video Player when I log in</span></label>
+        <label class="set-row check"><input type="checkbox" id="globalKeys"> Global shortcuts (work while the app is in the background)</label>
+
+        <h4>Keyboard shortcuts</h4>
+        <table class="keys" id="keysTable"></table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Playlists -->
+  <div class="modal" id="playlistModal" hidden>
+    <div class="dialog">
+      <div class="dlg-hdr" title="Drag to move"><span>Playlists</span><button class="icon-btn" data-close><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <h4>Save current queue</h4>
+        <div class="set-row inline">
+          <input id="plName" type="text" placeholder="Playlist name">
+          <button id="plSaveBtn" class="primary">Save</button>
+        </div>
+        <h4>Saved playlists</h4>
+        <div id="plList" class="pl-list"></div>
+        <h4>M3U files</h4>
+        <div class="set-row inline">
+          <button id="m3uImportBtn">Import .m3u…</button>
+          <button id="m3uExportBtn">Export queue as .m3u…</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add from YouTube -->
+  <div class="modal" id="ytModal" hidden>
+    <div class="dialog yt-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span>Add from YouTube</span><button class="icon-btn" data-close><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <h4>YouTube links</h4>
+        <textarea id="ytLinks" rows="4" spellcheck="false" placeholder="Paste one or more YouTube links — videos, Shorts, live streams or playlists"></textarea>
+        <h4>How should it play?</h4>
+        <div class="yt-choice">
+          <button id="ytStreamBtn" class="yt-opt">
+            <span class="yt-opt-t"><i data-icon="globe"></i><b>Stream</b></span>
+            <small>Plays from YouTube during the event with YouTube's own player. Needs internet the whole time. The sound uses the computer's default speakers, and start points are rounded to whole seconds. Follows YouTube's rules.</small>
+          </button>
+          <button id="ytDownloadBtn" class="yt-opt">
+            <span class="yt-opt-t"><i data-icon="download"></i><b>Download</b></span>
+            <small>Saves the video first, then it plays like any file: every feature works and no internet is needed during the event. Only download your own videos, or videos you have permission to download.</small>
+          </button>
+        </div>
+        <div class="set-row yt-where"><span class="sub" id="ytWhere">Downloads are saved to …</span></div>
+        <label class="set-row">Download quality
+          <select id="ytQuality2"><option value="720">720p</option><option value="1080">1080p (Full HD)</option><option value="best">Best available</option></select>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div class="ctx" id="ctxMenu" hidden></div>
+  <div class="drop-hint" id="dropHint"><div>Drop folders to add to the library<br>Drop videos or pictures to add to the queue<br>Drop a YouTube link to stream or download it</div></div>
+  <div class="toast" id="toast"></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>YouTube</title>
+<!-- BK Video Player: hosts YouTube's official player. Opened from http://127.0.0.1 by the app itself. -->
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+  #p { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<div id="p"></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const send = (m) => parent.postMessage(Object.assign({ bkyt: true }, m), '*');
+  let player = null, ready = false, wantPlay = false, keepPaused = false;
+  window.onYouTubeIframeAPIReady = function () {
+    player = new YT.Player('p', {
+      videoId: q.get('id'), width: '100%', height: '100%',
+      playerVars: { autoplay: 0, controls: 0, disablekb: 1, fs: 0, rel: 0, modestbranding: 1, iv_load_policy: 3, playsinline: 1,
+        cc_load_policy: 0, start: Math.floor(+q.get('start') || 0), origin: location.origin },
+      events: {
+        onReady: function () {
+          ready = true;
+          if (q.get('mute') === '1') player.mute(); else player.unMute();
+          player.setVolume(Math.round((+q.get('vol') || 1) * 100));
+          if (+q.get('rate')) player.setPlaybackRate(+q.get('rate'));
+          send({ type: 'ready', d: player.getDuration() });
+          if (wantPlay) player.playVideo();
+        },
+        onStateChange: function (e) {
+          if (keepPaused && e.data === 1) { keepPaused = false; player.pauseVideo(); }
+          send({ type: 'state', s: e.data, t: player.getCurrentTime(), d: player.getDuration() });
+        },
+        onError: function (e) { send({ type: 'error', code: e.data }); },
+      },
+    });
+    setInterval(function () {
+      if (ready && player.getCurrentTime) send({ type: 'time', t: player.getCurrentTime(), d: player.getDuration(), s: player.getPlayerState() });
+    }, 250);
+  };
+  window.addEventListener('message', function (e) {
+    const m = e.data;
+    if (!m || !m.bkytCmd) return;
+    if (!ready) { if (m.bkytCmd === 'play') wantPlay = true; if (m.bkytCmd === 'pause') wantPlay = false; return; }
+    switch (m.bkytCmd) {
+      case 'play': player.playVideo(); break;
+      case 'pause': player.pauseVideo(); break;
+      case 'seek': {
+        const st = player.getPlayerState();
+        if (m.keepPaused && st !== 1) keepPaused = true;      // seeking a cued video would start it
+        player.seekTo(m.t, m.ahead !== false);
+        break;
+      }
+      case 'volume': player.setVolume(Math.round(Math.max(0, Math.min(1, m.v)) * 100)); if (m.v > 0 && !m.muted) player.unMute(); break;
+      case 'mute': if (m.on) player.mute(); else player.unMute(); break;
+      case 'rate': player.setPlaybackRate(m.v); break;
+    }
+  });
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
