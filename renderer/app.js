@@ -514,7 +514,7 @@ function renderResults() {
   if (tiles) {
     // C · Simple: picture tiles
     el.innerHTML = shown.map((t, i) => `
-    <div class="row res card" data-i="${i}" data-path="${esc(t.path)}" draggable="true" title="${esc(t.path)}\nDouble-click to play · drag to the queue">
+    <div class="row res card" data-i="${i}" data-path="${esc(t.path)}" draggable="true" title="${esc(t.path)}\nDouble-click to add to the end of the queue · or drag it to the queue">
       <span class="thumb ${isPic(t) ? 'pic' : ''}">${thumbImg(t)}<span class="dur tdur">${isPic(t) ? '' : durText(t)}</span>
         <button class="card-btn add" data-act="add" title="Add to queue">${icon('plus')}</button>
         <button class="card-btn pvb" data-act="pv" title="Show in the preview">${icon('eye')}</button></span>
@@ -525,7 +525,7 @@ function renderResults() {
     return;
   }
   el.innerHTML = shown.map((t, i) => `
-    <div class="row res" data-i="${i}" data-path="${esc(t.path)}" draggable="true" title="${esc(t.path)}\nDouble-click to play · drag to the queue">
+    <div class="row res" data-i="${i}" data-path="${esc(t.path)}" draggable="true" title="${esc(t.path)}\nDouble-click to add to the end of the queue · or drag it to the queue">
       ${thumbHtml(t)}
       <div class="t"><div>${esc(t.name)}${favMark(t)}</div><div class="sub">${esc(t.rootName)}${t.rel ? ' › ' + esc(relShow(t)) : ''}${extraInfo(t)}</div></div>
       <span class="fmt">${esc(t.ext)}</span>
@@ -559,7 +559,7 @@ $('#resultsList').addEventListener('click', (e) => {
 });
 $('#resultsList').addEventListener('dblclick', (e) => {
   const row = e.target.closest('.res'); if (!row || e.target.closest('[data-act]')) return;
-  playNow(results[+row.dataset.i]);
+  addToQueue([results[+row.dataset.i]]);          // adds to the end of the queue, does not play
 });
 $('#addAllBtn').onclick = () => { if (results.length) addToQueue(results); };
 
