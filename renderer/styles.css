@@ -686,3 +686,8 @@ body.resizing-col { cursor: col-resize; } body.resizing-row { cursor: row-resize
 .pv-frame.pic.bg-white { background: #fff; }
 .pv-blur { position: absolute; inset: -20px; background: center / cover no-repeat; filter: blur(14px) brightness(.55) saturate(1.2); display: none; }
 .pv-frame:not(.pic) .pv-blur { display: none !important; }
+
+/* search: matching letters */
+mark.hl { background: color-mix(in srgb, var(--accent) 32%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; font-weight: 700; }
+.theme-serene mark.hl { background: #4f6bff2e; color: #2f45c9; }
+.theme-studio mark.hl { background: #f5a62340; color: #ffc05a; }

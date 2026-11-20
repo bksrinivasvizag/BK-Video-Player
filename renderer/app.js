@@ -457,11 +457,63 @@ function applyInfo(p) {
 const RESULT_LIMIT = 400;
 let results = [];
 const kindOk = (t) => S.kindFilter === 'all' || (S.kindFilter === 'image') === isPic(t);
+// ---- search ranking: names that START with the search word come first ----
+//  1. the name starts with it                         "Shiva Shiva Om"
+//  2. it starts after a track number like "075 "      "075 SHIVA BABA…"
+//  3. a later word in the name starts with it         "Om Namah Shivaya"
+//  4. it is inside a word of the name                 "Mahashivaratri"
+//  5. only the folder name matches
+// Same rank → the usual folder / name order.
+const TRACK_NO = /^\s*[([]?\d{1,4}[)\]]?(?:[\s._-]+)(?=\S)/;
+const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const wordStartRe = new Map();
+function matchTier(name, q) {
+  const n = name.toLowerCase();
+  if (n.startsWith(q)) return 0;
+  const stripped = n.replace(TRACK_NO, '');
+  if (stripped !== n && stripped.startsWith(q)) return 1;
+  let re = wordStartRe.get(q);
+  if (!re) { re = new RegExp('(^|[^\\p{L}\\p{N}])' + reEsc(q), 'u'); wordStartRe.set(q, re); }
+  if (re.test(n)) return 2;
+  if (n.includes(q)) return 3;
+  return 4;
+}
+function searchScore(t, terms) {
+  const phrase = terms.join(' ');
+  const tp = matchTier(t.name, phrase);
+  if (tp < 4 || terms.length === 1) return tp;
+  return matchTier(t.name, terms[0]) + 0.5;      // whole phrase in the name beats the first word alone
+}
+function rankResults(list, terms) {
+  if (!terms.length) return list;
+  return list.map((t, i) => ({ t, i, s: searchScore(t, terms) }))
+    .sort((a, b) => a.s - b.s || a.i - b.i).map(x => x.t);
+}
+// highlight the matching letters
+let hlTerms = [];
+function hl(text) {
+  text = String(text || '');
+  if (!hlTerms.length) return esc(text);
+  const ranges = [];
+  for (const w of hlTerms) {
+    const re = new RegExp(reEsc(w), 'giu');
+    let m;
+    while ((m = re.exec(text))) { ranges.push([m.index, m.index + m[0].length]); if (!m[0].length) re.lastIndex++; }
+  }
+  if (!ranges.length) return esc(text);
+  ranges.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const r of ranges) { const last = merged[merged.length - 1]; if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]); else merged.push([...r]); }
+  let out = '', pos = 0;
+  for (const [a, b] of merged) { out += esc(text.slice(pos, a)) + '<mark class="hl">' + esc(text.slice(a, b)) + '</mark>'; pos = b; }
+  return out + esc(text.slice(pos));
+}
 function computeResults() {
   const q = $('#searchInput').value.trim().toLowerCase();
   const terms = q.split(/\s+/).filter(Boolean);
+  hlTerms = terms;
   const matches = (t) => kindOk(t) && (!terms.length || terms.every(w => (t.name + ' ' + t.rel + ' ' + t.rootName + ' ' + t.ext).toLowerCase().includes(w)));
-  if (S.scope?.coll) return collTracks(S.scope.coll).filter(matches);
+  if (S.scope?.coll) return rankResults(collTracks(S.scope.coll).filter(matches), terms);
   const out = [];
   for (const f of S.folders) {
     if (!f.enabled || (S.scope && S.scope.root !== f.path)) continue;
@@ -476,7 +528,7 @@ function computeResults() {
       out.push(t);
     }
   }
-  return out;
+  return rankResults(out, terms);
 }
 const resIO = new IntersectionObserver((entries) => {
   for (const en of entries) {
@@ -518,7 +570,7 @@ function renderResults() {
       <span class="thumb ${isPic(t) ? 'pic' : ''}">${thumbImg(t)}<span class="dur tdur">${isPic(t) ? '' : durText(t)}</span>
         <button class="card-btn add" data-act="add" title="Add to queue">${icon('plus')}</button>
         <button class="card-btn pvb" data-act="pv" title="Show in the preview">${icon('eye')}</button></span>
-      <div class="t"><div>${esc(t.name)}${favMark(t)}</div><div class="sub">${esc(t.rootName)}${t.rel ? ' › ' + esc(relShow(t)) : ''}${extraInfo(t)}</div></div>
+      <div class="t"><div>${hl(t.name)}${favMark(t)}</div><div class="sub">${hl(t.rootName)}${t.rel ? ' › ' + hl(relShow(t)) : ''}${extraInfo(t)}</div></div>
     </div>`).join('') +
       (results.length > RESULT_LIMIT ? `<div class="more">Showing ${RESULT_LIMIT} of ${results.length} — type to narrow down</div>` : '');
     el.querySelectorAll('.res').forEach(r => { if (!info.has(r.dataset.path)) resIO.observe(r); });
@@ -527,7 +579,7 @@ function renderResults() {
   el.innerHTML = shown.map((t, i) => `
     <div class="row res" data-i="${i}" data-path="${esc(t.path)}" draggable="true" title="${esc(t.path)}\nDouble-click to add to the end of the queue · or drag it to the queue">
       ${thumbHtml(t)}
-      <div class="t"><div>${esc(t.name)}${favMark(t)}</div><div class="sub">${esc(t.rootName)}${t.rel ? ' › ' + esc(relShow(t)) : ''}${extraInfo(t)}</div></div>
+      <div class="t"><div>${hl(t.name)}${favMark(t)}</div><div class="sub">${hl(t.rootName)}${t.rel ? ' › ' + hl(relShow(t)) : ''}${extraInfo(t)}</div></div>
       <span class="fmt">${esc(t.ext)}</span>
       <span class="acts">
         <button class="icon-btn" data-act="pv" title="Show in the preview">${icon('eye')}</button>
