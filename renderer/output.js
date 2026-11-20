@@ -90,6 +90,17 @@ logo.addEventListener('load', applyLogoStyle);
 window.addEventListener('resize', () => { [cur, pre, pending].forEach(applyPicStyle); applyLogoStyle(); });
 
 // ---------- layers ----------
+// The sound card must be set before the file is attached: if both happen at the same moment, Chromium
+// sometimes keeps the system default (the next video then played on the wrong speakers).
+async function attachSrc(L, url) {
+  const el = L.el;
+  if (el.setSinkId) {
+    for (let i = 0; i < 3 && el.sinkId !== sinkId; i++) {   // a newer choice may arrive while waiting
+      try { await el.setSinkId(sinkId); } catch { break; }
+    }
+  }
+  if (!L.dead) el.src = url;
+}
 function makeLayer(c) {
   const kind = kindOf(c.kind);
   const L = { kind, url: c.url, startAt: +c.startAt || 0, loop: !!c.loop, dur: +c.dur || 0, auto: !!c.auto,
@@ -130,7 +141,6 @@ function makeLayer(c) {
   } else {
     el.playsInline = true; el.preload = 'auto'; el.preservesPitch = true;
     el.volume = vol; el.defaultPlaybackRate = el.playbackRate = rate; el.loop = L.loop;
-    if (sinkId && el.setSinkId) el.setSinkId(sinkId).catch(() => {});
     el.addEventListener('loadedmetadata', () => {
       if (L === cur) ev('meta', { d: el.duration, w: el.videoWidth, h: el.videoHeight });
       if (L.startAt > 0) el.currentTime = Math.min(L.startAt, Math.max(0, el.duration - 0.5));
@@ -148,7 +158,7 @@ function makeLayer(c) {
     });
     el.addEventListener('timeupdate', () => { if (L === cur) timeEv(); });
     el.addEventListener('durationchange', () => { if (L === cur) timeEv(true); });
-    el.src = c.url;
+    attachSrc(L, c.url);
   }
   stage.appendChild(el);
   return L;
@@ -339,6 +349,17 @@ out.onCmd((c) => {
         timeEv(true);
       }
       break;
+    case 'winstate':
+      document.body.classList.toggle('full', !!c.full);
+      document.body.classList.toggle('max', !!c.max);
+      $('#exitFsLabel').textContent = c.full ? 'Exit full screen' : 'Restore window';
+      if (c.full || c.max) flashBar();
+      break;
+    case 'frames':                                     // bigger, more frequent pictures for the Program monitor
+      bigFrames = !!c.big;
+      thumb.width = bigFrames ? 384 : 192; thumb.height = bigFrames ? 216 : 108;
+      sendFrame(true);
+      break;
     case 'sink':
       sinkId = c.id === 'default' ? '' : c.id;
       for (const L of [cur, pre, pending]) {
@@ -381,16 +402,18 @@ out.onCmd((c) => {
 });
 
 // ---------- small live picture for the control window ----------
+let bigFrames = false;
 function drawFitted(src, w, h, fit) {
+  const TW = thumb.width, TH = thumb.height;
   let dw, dh;
-  if (fit === 'fill') { dw = 192; dh = 108; }
-  else if (fit === 'cover') { const k = Math.max(192 / w, 108 / h); dw = w * k; dh = h * k; }
+  if (fit === 'fill') { dw = TW; dh = TH; }
+  else if (fit === 'cover') { const k = Math.max(TW / w, TH / h); dw = w * k; dh = h * k; }
   else if (fit === 'none' || fit === 'scale-down') {
-    const k = 192 / innerWidth / (window.devicePixelRatio || 1);
+    const k = TW / innerWidth / (window.devicePixelRatio || 1);
     dw = w * k; dh = h * k;
-    if (fit === 'scale-down' && (dw > 192 || dh > 108)) { const k2 = Math.min(192 / w, 108 / h); dw = w * k2; dh = h * k2; }
-  } else { const k = Math.min(192 / w, 108 / h); dw = w * k; dh = h * k; }
-  try { tctx.drawImage(src, (192 - dw) / 2, (108 - dh) / 2, dw, dh); } catch {}
+    if (fit === 'scale-down' && (dw > TW || dh > TH)) { const k2 = Math.min(TW / w, TH / h); dw = w * k2; dh = h * k2; }
+  } else { const k = Math.min(TW / w, TH / h); dw = w * k; dh = h * k; }
+  try { tctx.drawImage(src, (TW - dw) / 2, (TH - dh) / 2, dw, dh); } catch {}
 }
 const thumb = document.createElement('canvas');
 thumb.width = 192; thumb.height = 108;
@@ -398,15 +421,16 @@ const tctx = thumb.getContext('2d');
 let lastFrameSent = 0;
 function sendFrame(force) {
   const now = performance.now();
-  if (!force && now - lastFrameSent < 900) return;
+  if (!force && now - lastFrameSent < (bigFrames ? 450 : 900)) return;
   lastFrameSent = now;
   requestAnimationFrame(() => {
+    const TW = thumb.width, TH = thumb.height;
     if (blackout.classList.contains('on')) { out.frame('black'); return; }
-    tctx.fillStyle = '#000'; tctx.fillRect(0, 0, 192, 108);
+    tctx.fillStyle = '#000'; tctx.fillRect(0, 0, TW, TH);
     let src = null, w = 0, h = 0;
     if (cover.classList.contains('on')) {
       if (cover.classList.contains('logo') && logo.complete && logo.naturalWidth) {
-        if (settings.logoBg === 'white') { tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, 192, 108); }
+        if (settings.logoBg === 'white') { tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, TW, TH); }
         drawFitted(logo, logo.naturalWidth, logo.naturalHeight, settings.logoFit);
       }
     } else if (cur && cur.kind === 'youtube') {
@@ -414,20 +438,20 @@ function sendFrame(force) {
     } else if (cur) {
       if (cur.kind === 'video' && cur.el.readyState >= 2) { src = cur.el; w = cur.el.videoWidth; h = cur.el.videoHeight; }
       if (cur.kind === 'image' && cur.img.complete && cur.img.naturalWidth) {
-        if ((cur.bg || settings.imageBg) === 'white') { tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, 192, 108); }
+        if ((cur.bg || settings.imageBg) === 'white') { tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, TW, TH); }
         drawFitted(cur.img, cur.img.naturalWidth, cur.img.naturalHeight, cur.fit || settings.imageFit);
       }
     }
     if (src && w && h) {
-      const s = Math.min(192 / w, 108 / h), dw = w * s, dh = h * s;
-      try { tctx.drawImage(src, (192 - dw) / 2, (108 - dh) / 2, dw, dh); } catch {}
+      const s = Math.min(TW / w, TH / h), dw = w * s, dh = h * s;
+      try { tctx.drawImage(src, (TW - dw) / 2, (TH - dh) / 2, dw, dh); } catch {}
     }
     try { out.frame(thumb.toDataURL('image/jpeg', 0.7)); } catch {}
   });
 }
 setInterval(() => {
   if (cur && cur.kind === 'video' && !cur.el.paused && !cur.el.ended) sendFrame(false);
-}, 1000);
+}, 500);
 
 // ---------- media keys (the OS sends them to the window that plays) ----------
 if ('mediaSession' in navigator) {
@@ -454,6 +478,15 @@ document.addEventListener('mouseleave', () => document.body.classList.remove('ac
 document.addEventListener('dblclick', (e) => { if (mode !== 'screen' && !e.target.closest('#bar button')) out.ctl('fullscreen'); });
 $('#fsBtn').onclick = () => out.ctl('fullscreen');
 $('#closeBtn').onclick = () => out.ctl('close');
+$('#exitFsBtn').onclick = () => out.ctl('exitFullscreen');
+$('#closeFsBtn').onclick = () => out.ctl('close');
+// show the buttons for a moment when the window becomes full screen, so it's clear how to get out
+function flashBar() {
+  if (mode === 'screen') return;
+  document.body.classList.add('active'); document.body.classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { document.body.classList.remove('active'); document.body.classList.add('idle'); }, 3500);
+}
 document.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('keydown', (e) => {
   if (mode === 'screen') return;

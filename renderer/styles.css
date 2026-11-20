@@ -348,6 +348,7 @@ body.resizing-col { cursor: col-resize; } body.resizing-row { cursor: row-resize
 /* player controls: the app measures the real free space and only folds things away when they don't fit */
 .ctrl { container-type: inline-size; }
 .mode-g, .vol-g { overflow: hidden; }
+.ctrl.fit-0 #stopAfterBtn span, .ctrl.fit-0 #clearEndBtn span, .ctrl.fit-0 #removePlayedBtn span { display: none; }
 .ctrl.fit-1 .mode-btn span { display: none; }
 .ctrl.fit-1 .range.vol { flex-basis: 70px; }
 .ctrl.fit-2 #stopBtn, .ctrl.fit-2 #fadeBtn { display: none; }
@@ -392,6 +393,9 @@ body.resizing-col { cursor: col-resize; } body.resizing-row { cursor: row-resize
 #app.hide-loopAll #loopAllBtn,
 #app.hide-loopOne #loopOneBtn,
 #app.hide-seamless #seamlessBtn,
+#app.hide-stopAfter #stopAfterBtn,
+#app.hide-clearEnd #clearEndBtn,
+#app.hide-removePlayed #removePlayedBtn,
 #app.hide-dur .res .dur,
 #app.hide-kind #kindFilter,
 #app.hide-stop #stopBtn,
@@ -708,3 +712,34 @@ mark.hl { background: color-mix(in srgb, var(--accent) 32%, transparent); color:
 .theme-midnight .dlg-body button.primary:not(.icon-btn):not([data-theme]) { color: #fff; }
 .dlg-body button.primary:disabled { opacity: .45; cursor: default; }
 .yt-row .thumb img.bad { display: none; }
+
+
+/* preview: control bar under the preview */
+.pv-ctl { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--muted); }
+.pv-ctl .spacer { flex: 1; min-width: 4px; }
+.pv-ctl-time { font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+.pv-ctl .icon-btn.small { width: 26px; height: 24px; flex: none; }
+.pv-ctl .icon-btn:disabled { opacity: .35; cursor: default; }
+.pv-ctl #pvListenBtn.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.pv-ctl #pvVol { flex: 0 1 70px; min-width: 40px; }
+.pv-ctl select { flex: 0 1 120px; min-width: 60px; max-width: 150px; font-size: 11px; padding: 2px 4px; border-radius: 5px; border: 1px solid var(--border); background: var(--input); color: var(--text); text-overflow: ellipsis; }
+.pv-col.pic .pv-ctl #pvListenBtn, .pv-col.pic .pv-ctl #pvVol, .pv-col.pic .pv-ctl select { visibility: hidden; }
+.theme-studio .pv-ctl select { border-radius: 2px; font-family: var(--mono); }
+
+/* selecting several items */
+.row.res.sel { background: var(--sel); }
+.selbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--border); background: var(--panel2, var(--input)); flex: none; flex-wrap: wrap; }
+.selbar[hidden] { display: none; }
+.selbar b { font-size: 12px; margin-right: auto; color: var(--accent); white-space: nowrap; }
+.selbar button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 6px; font-size: 12px; background: var(--chip); color: var(--text); }
+.selbar button:hover { background: var(--hover); }
+.selbar button.danger:hover { background: #e5484d; color: #fff; }
+.selbar button i, .selbar button svg { width: 14px; height: 14px; }
+.selbar .sb-x { padding: 4px 6px; background: transparent; color: var(--muted); }
+.theme-studio .selbar button { border-radius: 2px; font-family: var(--mono); font-size: 11px; }
+.row.dragging { opacity: .45; }
+
+/* program monitor showing still pictures */
+.pgm-frame.still img.pv-img { object-fit: contain; }
+.mode-btn, .mode-btn span { white-space: nowrap; }
+.mode-g { min-width: 0; }

@@ -34,14 +34,28 @@ playlists, themes, settings, installer and GitHub build.
   that video will start from that point when its turn comes (the queue shows “from 1:24”).
   Pausing the preview also sets the start point. **From the start** resets it, **Play now** shows it on
   the screen at once. The 👁 button on any queue row or library item shows that item in the preview.
-  **Listen** plays the preview sound on the preview sound output (headphones), never to the audience.
+  Under the preview: **play / pause**, the time, **Listen** (🎧), the **preview volume** and the **preview sound card**
+  (for example headphones) — the audience never hears the preview.
 - **Right box, middle:** the queue. **Bottom:** player controls with a small live picture of the screen.
+- **Selecting several items** (queue and library): click one, **Ctrl/⌘-click** to add or remove one, **Shift-click**
+  for a range, **Ctrl/⌘ + A** for all. Then drag them, or use the bar that appears under the list —
+  queue: Play next / Top / Bottom / Remove (Delete key); library: Add to queue (Enter) / Play next. Right-click for more.
+- **Stop after** (player controls, K): plays the current video and stops — press Play (or TAKE) for the next one.
+  Same as AUTO off in the Studio layout.
+- **Remove played** (player controls, J): each video leaves the queue as soon as it has finished playing — the
+  queue only ever shows what is still to come. (Not with Loop one; skipping a video with Next keeps it.)
+- **Clear at end** (player controls, Shift + K): clears the queue list when the last video has finished.
 - **Bottom row:** **Sound output** and **Play on: Window / Screen 1 / Screen 2** (more screens appear by themselves).
-  - **Window:** a normal window you can move and resize; double-click it for full screen.
+  - **Window:** a normal window you can move and resize; double-click it for full screen. In full screen (or
+    maximised) move the mouse to see **Exit full screen** and **Close** at the bottom; Esc also works, in the video
+    window or in the app.
   - **Screen 1 / Screen 2:** full screen on that screen, always on top, no cursor, clicks do nothing.
     **Esc** moves it back into a window. If the screen is unplugged the video keeps playing in a window,
     and goes back to the screen when it is plugged in again.
   - **Black button (B):** blacks out the picture, the sound keeps playing.
+- **Performance:** background converting and thumbnails run at low priority (the playing video always comes first);
+  the Studio **Program monitor** can show still pictures instead of a second copy of the video (Settings → Display;
+  automatic for 4K, and always while the app is minimised); the screen never sleeps while the video screen is open.
 - **Seamless:** loads the next item in advance, so looping and going to the next item happen with no black gap.
 - **Cut / Fade:** how the picture changes on TAKE, Next and AUTO — Cut is instant, Fade crossfades picture and sound (½, 1, 2 or 3 seconds, set in Settings).
 - **Pictures:** JPG, PNG, WebP, GIF, BMP, AVIF. Each one shows for the time set in Settings

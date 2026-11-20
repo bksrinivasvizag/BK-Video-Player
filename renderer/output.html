@@ -37,6 +37,18 @@
   #bar button.x:hover { background: #e5484d; }
   #bar svg { width: 14px; height: 14px; }
   body.window.idle, body.window.idle * { cursor: none; }
+  /* window mode, full screen or maximised: Exit / Close buttons at the bottom (a Mac menu bar would cover the top) */
+  #fsbar { position: absolute; z-index: 31; left: 50%; bottom: 28px; transform: translateX(-50%); display: none; gap: 8px; padding: 8px;
+    background: rgba(20,20,20,.82); border: 1px solid rgba(255,255,255,.15); border-radius: 12px; opacity: 0; transition: opacity .2s; }
+  body.window.full #fsbar, body.window.max #fsbar { display: flex; }
+  body.window.active #fsbar { opacity: 1; }
+  body.window.full #bar { display: none; }
+  #fsbar button { border: none; border-radius: 8px; padding: 9px 14px; font: 600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: rgba(255,255,255,.14); color: #fff; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+  #fsbar button:hover { background: rgba(255,255,255,.26); }
+  #fsbar button.x:hover { background: #e5484d; }
+  #fsbar svg { width: 16px; height: 16px; }
+  #fsbar small { opacity: .6; font-weight: 500; }
   /* full screen on Screen 1 / 2: no cursor, nothing to click */
   body.screen, body.screen * { cursor: none !important; }
   body.screen #bar { display: none; }
@@ -50,6 +62,10 @@
     <span class="t" id="title">BK Video Player</span>
     <button id="fsBtn" title="Full screen (double-click the video)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     <button id="closeBtn" class="x" title="Close the video window"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  </div>
+  <div id="fsbar">
+    <button id="exitFsBtn" title="Back to a normal window (Esc or double-click)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg><span id="exitFsLabel">Exit full screen</span> <small>Esc</small></button>
+    <button id="closeFsBtn" class="x" title="Close the video window"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>Close</button>
   </div>
 <script src="output.js"></script>
 </body>

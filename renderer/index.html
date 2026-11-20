@@ -60,6 +60,12 @@
           </div>
         </div>
         <div class="list" id="resultsList"></div>
+        <div class="selbar" id="rSelBar" hidden>
+          <b id="rSelN">2 selected</b>
+          <button data-sa="add" title="Add the selected videos to the end of the queue (Enter)"><i data-icon="plus"></i><span>Add to queue</span></button>
+          <button data-sa="next" title="Add them right after the playing video"><i data-icon="playNext"></i><span>Play next</span></button>
+          <button data-sa="none" class="sb-x" title="Clear the selection"><i data-icon="x"></i></button>
+        </div>
         <div class="search">
           <i data-icon="search"></i>
           <input id="searchInput" type="search" placeholder="Search videos and pictures in selected folders…" spellcheck="false">
@@ -76,7 +82,6 @@
           <span class="hdr-title" id="pvTitle">Up next · Preview</span>
           <div class="hdr-actions">
             <button id="pvBackBtn" class="text-btn" title="Show the next video again" hidden><i data-icon="reset"></i><span>Back to next</span></button>
-            <button id="pvListenBtn" class="text-btn toggle quiet" title="Hear the preview on the preview sound output (for example headphones). The audience doesn't hear it."><i data-icon="headphones"></i><span>Listen</span></button>
           </div>
         </div>
         <div class="pv-body">
@@ -93,6 +98,14 @@
             </div>
             <div class="pv-hint">Start from here</div>
             <input type="range" id="pvSeek" class="range" min="0" max="1000" value="0" step="1" title="Drag to choose where this video starts">
+            <div class="pv-ctl" id="pvCtl">
+              <button id="pvCtlPlay" class="icon-btn small" title="Play / pause the preview (P) — only you see it"><i data-icon="play"></i></button>
+              <span class="pv-ctl-time" id="pvCtlTime">0:00 / 0:00</span>
+              <span class="spacer"></span>
+              <button id="pvListenBtn" class="icon-btn small toggle" title="Listen: hear the preview on the preview sound card, for example headphones (H). The audience doesn't hear it."><i data-icon="headphones"></i></button>
+              <input type="range" id="pvVol" class="range vol" min="0" max="100" value="80" title="Preview volume">
+              <select id="pvCueSel" title="Sound card for the preview (for example headphones)"></select>
+            </div>
             <div class="mon-cap"><span class="mc-name" id="pvCapName"></span><span class="mc-in" id="pvCapIn" title="Where this video starts — click to start from the beginning"></span></div>
           </div>
           <div class="take-col" id="takeCol">
@@ -156,6 +169,14 @@
           </div>
         </div>
         <div class="list" id="queueList"></div>
+        <div class="selbar" id="qSelBar" hidden>
+          <b id="qSelN">2 selected</b>
+          <button data-sa="next" title="Move them right after the playing video"><i data-icon="playNext"></i><span>Play next</span></button>
+          <button data-sa="top" title="Move them to the top"><i data-icon="top"></i><span>Top</span></button>
+          <button data-sa="bottom" title="Move them to the bottom"><i data-icon="bottom"></i><span>Bottom</span></button>
+          <button data-sa="remove" class="danger" title="Remove them from the queue (Delete)"><i data-icon="x"></i><span>Remove</span></button>
+          <button data-sa="none" class="sb-x" title="Clear the selection"><i data-icon="x"></i></button>
+        </div>
       </div>
 
       <div class="ctrl">
@@ -181,6 +202,9 @@
             <button id="loopAllBtn" class="mode-btn toggle" title="Loop all (repeat the whole queue)"><i data-icon="repeat"></i><span>All</span></button>
             <button id="loopOneBtn" class="mode-btn toggle" title="Loop one (repeat the current video)"><i data-icon="repeat1"></i><span>One</span></button>
             <button id="seamlessBtn" class="mode-btn toggle" title="Seamless — no black gap when looping or going to the next video / picture"><i data-icon="infinity"></i><span>Seamless</span></button>
+            <button id="stopAfterBtn" class="mode-btn toggle" title="Play the current video and stop — the next one waits until you press Play (K)"><i data-icon="stopAfter"></i><span>Stop after</span></button>
+            <button id="removePlayedBtn" class="mode-btn toggle" title="Remove each video from the queue as soon as it has finished playing (J)"><i data-icon="removePlayed"></i><span>Remove played</span></button>
+            <button id="clearEndBtn" class="mode-btn toggle" title="Clear the queue list when the last video has finished (Shift + K)"><i data-icon="clearEnd"></i><span>Clear at end</span></button>
           </div>
           <div class="group transport">
             <button id="prevBtn" class="icon-btn" title="Previous (Ctrl/⌘ + ←)"><i data-icon="prev"></i></button>
@@ -240,7 +264,7 @@
           <button data-ui="broadcast"><div class="sw sw-ui-b"><b></b><b><i></i><i></i></b></div><span>B · Studio</span><small>Preview + Program, TAKE</small></button>
           <button data-ui="simple"><div class="sw sw-ui-c"><b></b><b><i></i><i></i></b></div><span>C · Simple</span><small>Picture tiles, big preview</small></button>
         </div>
-        <label class="set-row check"><input type="checkbox" id="autoChk" checked> Play the next item by itself when one ends (AUTO)</label>
+        <label class="set-row check"><input type="checkbox" id="autoChk" checked> Play the next item by itself when one ends (AUTO). Off = play the current video and stop.</label>
 
         <h4>Theme</h4>
         <div class="theme-cards" id="themeCards">
@@ -339,6 +363,14 @@
             <option value="1">100%</option><option value="1.1">110%</option><option value="1.25">125%</option><option value="1.5">150%</option>
           </select>
         </label>
+        <label class="set-row">Program monitor (Studio layout)
+          <select id="pgmModeSel" title="The small PROGRAM picture in the Studio layout">
+            <option value="auto">Automatic — moving picture, still picture for 4K videos</option>
+            <option value="video">Always a moving picture</option>
+            <option value="frames">Still picture, updated every second (lightest)</option>
+          </select>
+        </label>
+        <div class="set-row"><span class="sub">The moving program picture plays the video a second time on this computer. Still pictures save power on laptops and with 4K videos.</span></div>
 
         <h4>Show / hide</h4>
         <div id="showChecks" class="show-checks"></div>
@@ -378,6 +410,8 @@
         <label class="set-row">Fade-out length
           <select id="fadeLen"><option value="2">2 s</option><option value="3">3 s</option><option value="5">5 s</option><option value="8">8 s</option></select>
         </label>
+        <label class="set-row check"><input type="checkbox" id="removePlayedChk"> Remove each video from the queue as soon as it has finished playing</label>
+        <label class="set-row check"><input type="checkbox" id="clearEndChk"> Clear the queue list when the last video has finished</label>
         <label class="set-row check"><input type="checkbox" id="resumeLong" checked> Remember where I stopped in long videos (10 min or more)</label>
         <label class="set-row check"><input type="checkbox" id="startLogin"> <span id="startLoginLabel">Open BK Video Player when I log in</span></label>
         <label class="set-row check"><input type="checkbox" id="globalKeys"> Global shortcuts (work while the app is in the background)</label>

@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('api', {
     status: () => ipcRenderer.invoke('out:status'),
     show: () => ipcRenderer.invoke('out:show'),
     hide: () => ipcRenderer.invoke('out:hide'),
+    exitFull: () => ipcRenderer.invoke('out:exitFull'),
     settings: (s) => ipcRenderer.invoke('out:settings', s),
     displays: () => ipcRenderer.invoke('displays:list'),
     onEvent: (cb) => ipcRenderer.on('out:event', (_e, ev) => cb(ev)),

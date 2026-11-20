@@ -5,8 +5,14 @@ const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
 const crypto = require('crypto');
+const os = require('os');
 const { spawn } = require('child_process');
 const { pathToFileURL } = require('url');
+
+function setLow(p, low) {
+  try { if (p && p.pid) os.setPriority(p.pid, low ? os.constants.priority.PRIORITY_BELOW_NORMAL : os.constants.priority.PRIORITY_NORMAL); } catch {}
+}
+const BG_THREADS = String(Math.max(2, Math.floor((os.cpus() || []).length / 2) || 2));
 
 let ffmpegPath = null;
 try {
@@ -52,11 +58,15 @@ class Media {
     }, 2000);
   }
 
-  run(args, onErr) {
+  // Background work (thumbnails, converting ahead of time) runs at low priority so it never takes
+  // the computer's power away from the video that is playing. A file you are waiting for runs normally.
+  run(args, onErr, { low = true, job } = {}) {
     return new Promise((resolve) => {
       if (!ffmpegPath) return resolve({ code: -1, err: 'FFmpeg not found' });
       let err = '';
       const p = spawn(ffmpegPath, args, { windowsHide: true });
+      if (low) setLow(p, true);
+      if (job) job.proc = p;
       this.running.add(p);
       p.stderr.on('data', (d) => { const s = d.toString(); err += s; if (err.length > 200000) err = err.slice(-100000); onErr && onErr(s); });
       p.on('error', (e) => { this.running.delete(p); resolve({ code: -1, err: String(e) }); });
@@ -191,6 +201,8 @@ class Media {
     } else if (urgent && job.state === 'queued') {
       this.convQueue = this.convQueue.filter(j => j !== job);
       job.urgent = true; this.startJob(job);
+    } else if (urgent && !job.urgent) {
+      job.urgent = true; setLow(job.proc, false);        // now someone is waiting for it → full speed
     }
     return { path: p, state: job.state, progress: job.progress };
   }
@@ -211,6 +223,7 @@ class Media {
     else {
       const vf = (i.interlaced ? 'yadif=0:-1:0,' : '') + 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
       args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-vf', vf);
+      if (!job.urgent) args.push('-threads', BG_THREADS);    // leave half the computer for the video that is playing
     }
     if (a) { if (acopy) args.push('-c:a', 'copy'); else args.push('-c:a', 'aac', '-b:a', '192k'); }
     args.push('-movflags', '+faststart', '-f', 'mp4', job.out + '.part');
@@ -228,10 +241,10 @@ class Media {
       job.progress = Math.min(99, Math.round((+t[1] * 3600 + +t[2] * 60 + +t[3]) / dur * 100));
       if (Date.now() - last > 500) { last = Date.now(); this.emit(job); }
     };
-    let r = await this.run(this.convertArgs(job, false), onErr);
+    let r = await this.run(this.convertArgs(job, false), onErr, { low: !job.urgent, job });
     if (r.code !== 0 && !job.cancelled) {
       job.progress = 0;
-      r = await this.run(this.convertArgs(job, true), onErr);   // copying failed → full conversion
+      r = await this.run(this.convertArgs(job, true), onErr, { low: !job.urgent, job });   // copying failed → full conversion
     }
     if (r.code === 0 && fs.existsSync(job.out + '.part')) {
       try { await fsp.rename(job.out + '.part', job.out); } catch {}

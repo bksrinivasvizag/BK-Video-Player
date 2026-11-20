@@ -1,7 +1,7 @@
 {
   "name": "bk-video-player",
   "productName": "BK Video Player",
-  "version": "1.1.3",
+  "version": "1.2.0",
   "description": "BK Video Player for Windows and macOS: video and picture library, queue with preview, plays on a window or full screen on Screen 1 / Screen 2, seamless loop, every video format, YouTube stream or download",
   "main": "main.js",
   "scripts": {

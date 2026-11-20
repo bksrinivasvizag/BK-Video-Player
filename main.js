@@ -1,5 +1,5 @@
 // BK Video Player — Electron main process (Windows + macOS)
-const { app, BrowserWindow, ipcMain, dialog, shell, session, globalShortcut, screen, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, globalShortcut, screen, Menu, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -198,6 +198,7 @@ function createOutWin() {
     outReady = true;
     outWin.webContents.send('cmd', { cmd: 'settings', ...outSettings() });
     outWin.webContents.send('cmd', { cmd: 'mode', mode: outStatus.mode });
+    winState();
     const q = outQueue; outQueue = [];
     q.forEach(c => outWin.webContents.send('cmd', c));
   });
@@ -213,8 +214,28 @@ function createOutWin() {
   };
   outWin.on('resize', rememberOut);
   outWin.on('move', rememberOut);
+  for (const ev of ['enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize']) outWin.on(ev, () => setTimeout(winState, 50));
   outWin.on('closed', () => { outWin = null; outReady = false; });
   applyPlayOn(false);
+}
+// full screen / maximised in window mode: the video window shows its own Exit and Close buttons,
+// and Esc in either window brings it back (on a Mac the menu bar would cover a button at the top)
+function isOutFull() {
+  return !!outWin && !outWin.isDestroyed() && (outWin.isFullScreen() || (isMac && outWin.isSimpleFullScreen()));
+}
+function winState() {
+  if (!outWin || outWin.isDestroyed()) return;
+  const full = outStatus.mode === 'window' && isOutFull();
+  const max = outStatus.mode === 'window' && !full && outWin.isMaximized();
+  if (outReady) outWin.webContents.send('cmd', { cmd: 'winstate', full, max });
+  if (outStatus.full !== full) { outStatus.full = full; sendStatus(); }
+}
+function exitOutFull() {
+  if (!outWin || outWin.isDestroyed()) return;
+  if (isMac && outWin.isSimpleFullScreen()) outWin.setSimpleFullScreen(false);
+  if (outWin.isFullScreen()) outWin.setFullScreen(false);
+  if (outWin.isMaximized()) outWin.unmaximize();
+  setTimeout(winState, 50);
 }
 function ensureOut() { if (!outWin || outWin.isDestroyed()) createOutWin(); return outWin; }
 function outCmd(c) {
@@ -231,8 +252,16 @@ function outSettings() {
     logoFit: config.logoFit || 'contain', logoBg: config.logoBg || 'black',
   };
 }
+// while the video screen is open the display must not sleep or start the screen saver
+// (Chromium only does this by itself for a playing video with sound — not for pictures or a paused video)
+let awakeId = -1;
+function keepAwake(on) {
+  if (on && awakeId < 0) awakeId = powerSaveBlocker.start('prevent-display-sleep');
+  if (!on && awakeId >= 0) { try { powerSaveBlocker.stop(awakeId); } catch {} awakeId = -1; }
+}
 function showOut() {
   ensureOut();
+  keepAwake(true);
   if (!outWin.isVisible()) {
     outWin.showInactive();          // never take the keyboard away from the control window
     if (outStatus.mode === 'screen') placeOnScreen();
@@ -245,6 +274,7 @@ function hideOut() {
     if (outWin.isFullScreen()) outWin.setFullScreen(false);
     outWin.hide();
   }
+  keepAwake(false);
   outStatus.visible = false; sendStatus();
 }
 function windowBounds() {
@@ -305,6 +335,8 @@ function applyPlayOn(notify = true) {
     outWin.setBounds(windowBounds());
   }
   if (outReady) outWin.webContents.send('cmd', { cmd: 'mode', mode: outStatus.mode });
+  outStatus.full = false;
+  setTimeout(winState, 60);
   if (notify) sendStatus();
 }
 function setPlayOn(sel) {
@@ -509,6 +541,7 @@ ipcMain.handle('out:playOn', (_e, sel) => setPlayOn(sel || { mode: 'window' }));
 ipcMain.handle('out:status', () => outStatus);
 ipcMain.handle('out:show', () => { showOut(); return outStatus; });
 ipcMain.handle('out:hide', () => { hideOut(); return outStatus; });
+ipcMain.handle('out:exitFull', () => { exitOutFull(); return outStatus; });
 ipcMain.handle('displays:list', () => displays().map(({ bounds, ...d }) => d));
 ipcMain.handle('out:settings', (_e, s) => {
   for (const k of ['between', 'logo', 'fit', 'mouseMode', 'keepOnTop', 'transition', 'fadeDur', 'imageFit', 'imageBg', 'logoFit', 'logoBg']) if (s && k in s) config[k] = s[k];
@@ -539,13 +572,14 @@ ipcMain.on('outwin:ctl', (_e, action) => {
   if (!outWin || outStatus.mode !== 'window') return;
   if (action === 'close') { hideOut(); send('out:event', { type: 'closed' }); }
   if (action === 'fullscreen') {
-    if (isMac) outWin.setSimpleFullScreen(!outWin.isSimpleFullScreen());
-    else outWin.setFullScreen(!outWin.isFullScreen());
+    if (isOutFull() || outWin.isMaximized()) exitOutFull();
+    else {
+      if (isMac) outWin.setSimpleFullScreen(true); else outWin.setFullScreen(true);
+      outWin.focus();                       // so Esc works straight away in the video window
+      setTimeout(winState, 50);
+    }
   }
-  if (action === 'exitFullscreen') {
-    if (isMac && outWin.isSimpleFullScreen()) outWin.setSimpleFullScreen(false);
-    if (outWin.isFullScreen()) outWin.setFullScreen(false);
-  }
+  if (action === 'exitFullscreen') exitOutFull();
 });
 
 // ---------- only one copy of the app; extra launches hand their files to it ----------
