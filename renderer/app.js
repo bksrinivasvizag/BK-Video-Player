@@ -131,7 +131,7 @@ const S = {
   imageFit: 'contain', imageBg: 'black',   // pictures: size and background (each picture can have its own size)
   logoFit: 'contain', logoBg: 'black',     // the picture shown after a video ends
   // YouTube
-  ytDir: '', ytQuality: '1080', ytLibrary: true, ytMeta: {},
+  ytDir: '', ytQuality: '1080', ytLibrary: true, ytMeta: {}, ytMode: 'stream', ytWhere: 'end',
 };
 const durations = new Map();  // path -> seconds (videos)
 const info = new Map();       // path -> details from FFmpeg (thumbnail, size, codecs…)
@@ -203,7 +203,7 @@ function saveNow() {
     queueDurs: savedQueue().map(t => (t.imgDur === undefined ? null : t.imgDur)),
     queueFits: savedQueue().map(t => t.imgFit || ''),
     current: savedQueue().indexOf(S.queue[S.current]), position: player.currentTime || 0,
-    ytDir: S.ytDir, ytQuality: S.ytQuality, ytLibrary: S.ytLibrary, ytMeta: S.ytMeta,
+    ytDir: S.ytDir, ytQuality: S.ytQuality, ytLibrary: S.ytLibrary, ytMeta: S.ytMeta, ytMode: S.ytMode, ytWhere: S.ytWhere,
     loopMode: S.loopMode, shuffle: S.shuffle, seamless: S.seamless, ui: S.ui, autoAdvance: S.autoAdvance, volume: S.volume, muted: S.muted, theme: S.theme,
     outputDeviceId: S.outputDeviceId, fadeLen: S.fadeLen, expanded: [...S.expanded],
     favs: S.favs, recent: S.recent, counts: S.counts, resume: S.resume, resumeLong: S.resumeLong, speed: S.speed, timeMode: S.timeMode, show: S.show, uiZoom: S.uiZoom, settingsBounds: S.settingsBounds,
@@ -1754,48 +1754,142 @@ player.addEventListener('ended', () => { pgCovered = true; pgSync(true); });
 
 // ================= YOUTUBE: stream or download =================
 const YT_RE = /(https?:\/\/)?(www\.|m\.|music\.)?(youtube\.com|youtu\.be|youtube-nocookie\.com)\/[^\s"'<>]+/gi;
-const ytLinksIn = (text) => [...new Set((String(text || '').match(YT_RE) || []).map(u => /^https?:/i.test(u) ? u : 'https://' + u))];
+const ytLinksIn = (text) => [...new Set((String(text || '').replace(/(\S)(https?:\/\/)/gi, '$1 $2').match(YT_RE) || []).map(u => /^https?:/i.test(u) ? u : 'https://' + u))];
 const ytJobs = new Map();   // download job -> queue entry
 const ytDirNow = async () => S.ytDir || await api.youtube.defaultDir();
+// ---- the list in the "Add from YouTube" dialog ----
+const ytList = [];          // { k, link, id, state: loading | ok | error, items, playlist, error, mode }
+let ytKey = 0;
+const ytIdFromLink = (u) => (String(u).match(/(?:youtu\.be\/|[?&]v=|\/(?:shorts|live|embed|v)\/)([A-Za-z0-9_-]{11})/) || [])[1] || '';
 async function openYT(prefill) {
-  $('#ytLinks').value = prefill ? ytLinksIn(prefill).join('\n') || prefill : '';
   $('#ytQuality2').value = S.ytQuality;
+  $('#ytWhereSel').value = S.ytWhere;
   $('#ytWhere').textContent = `Downloads are saved to: ${await ytDirNow()}`;
+  if (prefill) ytAddLinks(prefill);
+  renderYtList();
   openModal('#ytModal');
-  setTimeout(() => $('#ytLinks').focus(), 50);
+  setTimeout(() => $('#ytInput').focus(), 50);
 }
+function ytAddLinks(text) {
+  const links = ytLinksIn(text);
+  let added = 0;
+  for (const link of links) {
+    const id = ytIdFromLink(link);
+    if (ytList.some(r => r.link === link || (id && r.id === id))) continue;
+    const row = { k: ++ytKey, link, id, state: 'loading', items: [], mode: S.ytMode };
+    row.p = api.youtube.resolve(link).then((r) => {
+      if (r.error) { row.state = 'error'; row.error = r.error; }
+      else { row.state = 'ok'; row.items = r.items || []; row.playlist = r.playlist || ''; if (!row.id && row.items[0]) row.thumbId = row.items[0].id; }
+    }).catch(() => { row.state = 'error'; row.error = 'Could not read this link'; }).finally(renderYtList);
+    ytList.push(row); added++;
+  }
+  if (links.length && !added) toast('Already in the list');
+  else if (!links.length && String(text || '').trim()) toast("That doesn't look like a YouTube link");
+  renderYtList();
+  return added;
+}
+const ytVideosIn = (r) => (r.state === 'ok' ? r.items.length : r.state === 'loading' ? 1 : 0);
+function renderYtList() {
+  const el = $('#ytList'); if (!el) return;
+  if (!ytList.length) {
+    el.innerHTML = `<div class="empty">Paste one or more YouTube links above and press <b>Add</b>.<br>Keep pasting to add more — videos, Shorts and whole playlists.</div>`;
+  } else {
+    el.innerHTML = ytList.map((r) => {
+      const thumbId = r.id || r.thumbId;
+      const title = r.state === 'ok' ? (r.playlist ? r.playlist : (r.items[0] && r.items[0].title) || r.link) : r.link.replace(/^https?:\/\/(www\.)?/, '');
+      const sub = r.state === 'loading' ? 'Reading the link…' : r.state === 'error' ? r.error
+        : r.playlist ? `Playlist · ${r.items.length} video${r.items.length === 1 ? '' : 's'}` : ((r.items[0] && r.items[0].author) || 'YouTube video');
+      return `<div class="yt-row ${r.state}" data-k="${r.k}" title="${esc(r.link)}">
+        <span class="thumb ytt">${thumbId ? `<img src="https://i.ytimg.com/vi/${esc(thumbId)}/mqdefault.jpg" alt="">` : ''}${r.playlist ? '<span class="tdur">☰ ' + r.items.length + '</span>' : ''}</span>
+        <div class="t"><div>${esc(title)}</div><div class="sub">${esc(sub)}</div></div>
+        ${r.state === 'error' ? '' : `<span class="seg yt-seg"><button data-m="stream" class="${r.mode === 'stream' ? 'on' : ''}">Stream</button><button data-m="download" class="${r.mode === 'download' ? 'on' : ''}">Download</button></span>`}
+        <button class="icon-btn small" data-act="rm" title="Remove from the list">${icon('x')}</button>
+      </div>`;
+    }).join('');
+  }
+  const ok = ytList.filter(r => r.state !== 'error');
+  const vids = ok.reduce((n, r) => n + ytVideosIn(r), 0);
+  const loading = ytList.some(r => r.state === 'loading');
+  const nDl = ok.filter(r => r.mode === 'download').length, nSt = ok.length - nDl;
+  $('#ytCount').textContent = !ytList.length ? 'No videos yet'
+    : `${ytList.length} link${ytList.length === 1 ? '' : 's'} · ${vids} video${vids === 1 ? '' : 's'}${loading ? ' (reading…)' : ''}${ok.length ? ` · ${nSt} stream, ${nDl} download` : ''}`;
+  $('#ytSetAll').querySelectorAll('button').forEach(b => b.classList.toggle('on', ok.length > 0 && ok.every(r => r.mode === b.dataset.m)));
+  const go = $('#ytGoBtn');
+  go.disabled = !ok.length;
+  go.textContent = ok.length ? `Add ${vids} video${vids === 1 ? '' : 's'} to the queue` : 'Add to queue';
+}
+async function ytAddAll() {
+  if (!ytList.some(r => r.state !== 'error')) { toast('Add a YouTube link first'); return; }
+  const go = $('#ytGoBtn');
+  if (ytList.some(r => r.state === 'loading')) { go.textContent = 'Reading links…'; go.disabled = true; await Promise.all(ytList.map(r => r.p)); }
+  const rows = ytList.filter(r => r.state === 'ok');
+  closeModals();
+  S.ytWhere = $('#ytWhereSel').value;
+  let at = S.ytWhere === 'next' ? (S.current >= 0 ? S.current + 1 : S.queue.length) : undefined;
+  let nStream = 0, nDl = 0;
+  for (const r of rows) {
+    if (r.mode === 'stream') {
+      r.items.forEach(rememberYT);
+      const list = addToQueue(r.items.map(ytTrack), at, true);
+      if (at !== undefined) at += list.length;
+      nStream += list.length;
+    } else {
+      await ytDownloadOne(r.link, { at, title: r.playlist || (r.items[0] && r.items[0].title) });
+      if (at !== undefined) at++;
+      nDl += r.items.length || 1;
+    }
+  }
+  ytList.length = 0;
+  save();
+  toast([nStream && `${nStream} streaming`, nDl && `${nDl} downloading`].filter(Boolean).join(' · ') + ' — added to the queue');
+}
+$('#ytAddLinkBtn').onclick = () => { const v = $('#ytInput').value; ytAddLinks(v); if (ytLinksIn(v).length) $('#ytInput').value = ''; $('#ytInput').focus(); };
+$('#ytInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); ytAddAll(); return; }
+  if (e.key === 'Enter') { e.preventDefault(); $('#ytAddLinkBtn').click(); }
+});
+// pasting into the box adds the links straight away (many at once is fine)
+$('#ytInput').addEventListener('paste', (e) => {
+  const txt = e.clipboardData?.getData('text') || '';
+  if (ytLinksIn(txt).length) { e.preventDefault(); ytAddLinks(txt); $('#ytInput').value = ''; }
+});
+$('#ytList').addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.target.classList.add('bad'); }, true);
+$('#ytList').addEventListener('click', (e) => {
+  const rowEl = e.target.closest('.yt-row'); if (!rowEl) return;
+  const i = ytList.findIndex(r => r.k === +rowEl.dataset.k); if (i < 0) return;
+  const b = e.target.closest('button');
+  if (b && b.dataset.act === 'rm') { ytList.splice(i, 1); renderYtList(); return; }
+  if (b && b.dataset.m) { ytList[i].mode = b.dataset.m; renderYtList(); }
+});
+$('#ytSetAll').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-m]'); if (!b) return;
+  S.ytMode = b.dataset.m; ytList.forEach(r => { r.mode = S.ytMode; }); renderYtList(); save();
+});
+$('#ytClearList').onclick = () => { ytList.length = 0; renderYtList(); };
+$('#ytGoBtn').onclick = ytAddAll;
+$('#ytWhereSel').addEventListener('change', (e) => { S.ytWhere = e.target.value; save(); });
 function rememberYT(m) {
   S.ytMeta[m.id] = { title: m.title, author: m.author || '' };
   const keys = Object.keys(S.ytMeta);
   if (keys.length > 3000) for (const k of keys.slice(0, keys.length - 3000)) delete S.ytMeta[k];
 }
-async function ytStream(links) {
-  let added = 0;
-  for (const link of links) {
-    const r = await api.youtube.resolve(link);
-    if (r.error) { toast(`${r.error}: ${link}`); continue; }
-    r.items.forEach(rememberYT);
-    addToQueue(r.items.map(ytTrack), undefined, true);
-    added += r.items.length;
-  }
-  if (added) toast(`Added ${added} YouTube video${added > 1 ? 's' : ''} — they play from YouTube (internet needed)`);
-  save();
+async function ytDownloadOne(link, { at, title, replace } = {}) {
+  const dir = await ytDirNow();
+  const job = await api.youtube.download(link, { dir, quality: S.ytQuality });
+  const ph = { kind: 'ytdl', path: `ytdl:${job}`, url: '', name: replace ? replace.name : (title || link.replace(/^https?:\/\/(www\.)?/, '')), ext: 'YT', root: 'YouTube', rootName: 'YouTube', rel: '',
+    job, link, startAt: replace ? replace.startAt || 0 : 0, dl: { state: 'setup', progress: 0 } };
+  let e;
+  if (replace && S.queue.includes(replace)) {
+    const i = S.queue.indexOf(replace);
+    e = entry(ph); S.queue.splice(i, 1, e);
+    if (pvPinned === replace) pvPinned = e;
+    renderQueue();
+  } else [e] = addToQueue([ph], at, true);
+  ytJobs.set(job, e);
+  return e;
 }
 async function ytDownload(links, replace) {
-  const dir = await ytDirNow();
-  for (const link of links) {
-    const job = await api.youtube.download(link, { dir, quality: S.ytQuality });
-    const ph = { kind: 'ytdl', path: `ytdl:${job}`, url: '', name: replace ? replace.name : link.replace(/^https?:\/\/(www\.)?/, ''), ext: 'YT', root: 'YouTube', rootName: 'YouTube', rel: '',
-      job, link, startAt: replace ? replace.startAt || 0 : 0, dl: { state: 'setup', progress: 0 } };
-    let e;
-    if (replace && S.queue.includes(replace)) {
-      const i = S.queue.indexOf(replace);
-      e = entry(ph); S.queue.splice(i, 1, e);
-      if (pvPinned === replace) pvPinned = e;
-      renderQueue();
-    } else [e] = addToQueue([ph], undefined, true);
-    ytJobs.set(job, e);
-  }
+  for (const link of links) await ytDownloadOne(link, { replace });
   toast(links.length > 1 ? `Downloading ${links.length} YouTube links…` : 'Downloading from YouTube… it will be ready in the queue');
 }
 api.youtube.onProgress(async (ev) => {
@@ -1835,14 +1929,12 @@ api.youtube.onProgress(async (ev) => {
   if (pendingPlay && pendingPlay.t === e) showNowPlaying();
 });
 $('#ytBtn').onclick = () => openYT();
-$('#ytStreamBtn').onclick = () => { const l = ytLinksIn($('#ytLinks').value); if (!l.length) { toast('Paste a YouTube link first'); return; } closeModals(); ytStream(l); };
-$('#ytDownloadBtn').onclick = () => { const l = ytLinksIn($('#ytLinks').value); if (!l.length) { toast('Paste a YouTube link first'); return; } closeModals(); ytDownload(l); };
 $('#ytQuality2').addEventListener('change', (e) => { S.ytQuality = e.target.value; $('#ytQuality').value = S.ytQuality; save(); });
 // paste a YouTube link anywhere (Ctrl/⌘ + V)
 document.addEventListener('paste', (e) => {
   if (e.target.matches?.('input, textarea')) return;
   const txt = e.clipboardData?.getData('text') || '';
-  if (ytLinksIn(txt).length) { e.preventDefault(); openYT(txt); }
+  if (ytLinksIn(txt).length) { e.preventDefault(); if (!$('#ytModal').hidden) ytAddLinks(txt); else openYT(txt); }
 });
 // settings
 async function refreshYtInfo() {
@@ -2543,7 +2635,7 @@ window.addEventListener('dragover', (e) => { if (isExternal(e) || isLinkDrop(e))
 window.addEventListener('drop', async (e) => {
   if (isLinkDrop(e)) {
     const txt = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain');
-    if (ytLinksIn(txt).length) { e.preventDefault(); openYT(txt); }
+    if (ytLinksIn(txt).length) { e.preventDefault(); if (!$('#ytModal').hidden) ytAddLinks(txt); else openYT(txt); }
     return;
   }
   if (!isExternal(e)) return;
@@ -2602,6 +2694,7 @@ const appReady = (async function init() {
   S.kindFilter = ['all', 'video', 'image'].includes(cfg.kindFilter) ? cfg.kindFilter : 'all';
   S.ytDir = cfg.ytDir || ''; S.ytQuality = ['720', '1080', 'best'].includes(cfg.ytQuality) ? cfg.ytQuality : '1080';
   S.ytLibrary = cfg.ytLibrary !== false; S.ytMeta = cfg.ytMeta && typeof cfg.ytMeta === 'object' ? cfg.ytMeta : {};
+  S.ytMode = cfg.ytMode === 'download' ? 'download' : 'stream'; S.ytWhere = cfg.ytWhere === 'next' ? 'next' : 'end';
   try { ytBase = await api.youtube.base(); } catch {}
   pv.muted = true;
   try { displaysList = await api.out.displays(); outStatus = await api.out.status(); } catch {}

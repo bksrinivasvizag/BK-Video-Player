@@ -409,28 +409,38 @@
     </div>
   </div>
 
-  <!-- Add from YouTube -->
+  <!-- Add from YouTube: build a list of videos / playlists, then add them all -->
   <div class="modal" id="ytModal" hidden>
     <div class="dialog yt-dialog">
       <div class="dlg-hdr" title="Drag to move"><span>Add from YouTube</span><button class="icon-btn" data-close><i data-icon="x"></i></button></div>
       <div class="dlg-body">
-        <h4>YouTube links</h4>
-        <textarea id="ytLinks" rows="4" spellcheck="false" placeholder="Paste one or more YouTube links — videos, Shorts, live streams or playlists"></textarea>
-        <h4>How should it play?</h4>
-        <div class="yt-choice">
-          <button id="ytStreamBtn" class="yt-opt">
-            <span class="yt-opt-t"><i data-icon="globe"></i><b>Stream</b></span>
-            <small>Plays from YouTube during the event with YouTube's own player. Needs internet the whole time. The sound uses the computer's default speakers, and start points are rounded to whole seconds. Follows YouTube's rules.</small>
-          </button>
-          <button id="ytDownloadBtn" class="yt-opt">
-            <span class="yt-opt-t"><i data-icon="download"></i><b>Download</b></span>
-            <small>Saves the video first, then it plays like any file: every feature works and no internet is needed during the event. Only download your own videos, or videos you have permission to download.</small>
-          </button>
+        <div class="yt-add-row">
+          <input id="ytInput" type="text" spellcheck="false" placeholder="Paste YouTube links here — one or many, videos, Shorts or playlists">
+          <button id="ytAddLinkBtn" class="primary" title="Add the link to the list (Enter)">Add</button>
         </div>
-        <div class="set-row yt-where"><span class="sub" id="ytWhere">Downloads are saved to …</span></div>
+        <div class="yt-list-hdr">
+          <span id="ytCount" class="sub">No videos yet</span>
+          <span class="spacer"></span>
+          <span class="sub">Set all:</span>
+          <span class="seg yt-seg" id="ytSetAll"><button data-m="stream">Stream</button><button data-m="download">Download</button></span>
+          <button id="ytClearList" class="link-btn" title="Remove everything from the list">Clear</button>
+        </div>
+        <div class="yt-list" id="ytList"></div>
+        <div class="yt-help">
+          <div><b>Stream</b> — plays from YouTube with YouTube's own player. Needs internet the whole time; sound uses the default speakers.</div>
+          <div><b>Download</b> — saves the video first, then it plays like any file with every feature, no internet needed. Only for your own videos or videos you have permission to download.</div>
+        </div>
+        <label class="set-row">Add to
+          <select id="ytWhereSel"><option value="end">The end of the queue</option><option value="next">After the current video</option></select>
+        </label>
         <label class="set-row">Download quality
           <select id="ytQuality2"><option value="720">720p</option><option value="1080">1080p (Full HD)</option><option value="best">Best available</option></select>
         </label>
+        <div class="set-row yt-where"><span class="sub" id="ytWhere">Downloads are saved to …</span></div>
+        <div class="yt-actions">
+          <button id="ytCancelBtn" data-close>Cancel</button>
+          <button id="ytGoBtn" class="primary" title="Add everything in the list (Ctrl/⌘ + Enter)">Add to queue</button>
+        </div>
       </div>
     </div>
   </div>

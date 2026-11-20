@@ -55,6 +55,10 @@ playlists, themes, settings, installer and GitHub build.
   by the built-in converter (FFmpeg), as soon as they are added to the queue. Converted copies are kept in the
   app's data folder and removed after 30 days unused (Settings → Video formats → Clear).
 - **YouTube (queue → YouTube button, Ctrl/⌘ + Y, or just paste / drag a link into the app):**
+  - **Many videos at once:** paste or drag links one after another (or many in one go) — they build up a list showing
+    each video's picture and title, or "Playlist · 12 videos". Choose **Stream** or **Download** for each row, or
+    **Set all**; remove rows with ✕; add them at **the end of the queue** or **after the current video**, then press
+    **Add N videos to the queue** (Ctrl/⌘ + Enter). Cancel keeps the list for next time.
   - **Stream:** plays with YouTube's own player during the event. Needs internet the whole time; the sound uses the
     computer's default speakers; start points are whole seconds. Videos whose owner blocks playing outside YouTube
     can't stream — right-click them and choose **Download instead**.
