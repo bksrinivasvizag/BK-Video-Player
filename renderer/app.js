@@ -715,7 +715,7 @@ function removeEntries(list) {
   if (gone.has(S.shuffleNextT)) S.shuffleNextT = null;
   if (pvPinned && gone.has(pvPinned)) pvPinned = null;
   S.queue = S.queue.filter(t => !gone.has(t));
-  if (curT && gone.has(curT)) { stop(true); player.clear(); S.current = -1; showNowPlaying(); }
+  if (curT && gone.has(curT)) clearCurrentPlayback();
   else S.current = curT ? S.queue.indexOf(curT) : -1;
   qSel.clear(); S.selected = -1; S.shuffleHistory = [];
   renderQueue(); save();
@@ -781,7 +781,7 @@ function removeFromQueue(i) {
   const [gone] = S.queue.splice(i, 1);
   if (gone === S.shuffleNextT) S.shuffleNextT = null;
   if (isDL(gone) && gone.dl && !['done', 'failed'].includes(gone.dl.state)) api.youtube.cancel(gone.job);
-  if (i === S.current) { stop(true); player.clear(); S.current = -1; showNowPlaying(); }
+  if (i === S.current) clearCurrentPlayback();
   else if (i < S.current) S.current--;
   if (S.selected >= S.queue.length) S.selected = S.queue.length - 1;
   renderQueue(); save();
@@ -1004,6 +1004,15 @@ function togglePlay() {
   if (!player.src) return playIndex(S.current);
   if (player.paused) { cancelFade(); player.play(); } else player.pause();
 }
+function clearCurrentPlayback() {
+  ++playToken;
+  pendingPlay = null;
+  waitingNext = false;
+  stop(true);
+  player.clear();
+  S.current = -1;
+  showNowPlaying();
+}
 function stop(silent) {
   cancelFade();
   pgCovered = true;
@@ -1110,12 +1119,15 @@ $('#removePlayedChk').addEventListener('change', (e) => setRemovePlayed(e.target
 // the last item has finished: optionally clear the list
 function queueFinished() {
   if (!S.clearEnd || !S.queue.length) return;
+  const finishedQueue = S.queue.slice();
+  const finishedToken = playToken;
   setTimeout(() => {
-    if (player.src && !player.paused) return;          // something was started in the meantime
-    stop(true); player.clear();
-    S.queue = []; S.current = -1; S.selected = -1; S.shuffleNextT = null; S.shuffleHistory = [];
-    pvPinned = null; waitingNext = false; qSel.clear();
-    showNowPlaying(); renderQueue(); save();
+    if (!S.clearEnd || playToken !== finishedToken || (player.src && !player.paused)) return;
+    if (S.queue.length !== finishedQueue.length || S.queue.some((t, i) => t !== finishedQueue[i])) return;
+    clearCurrentPlayback();
+    S.queue = []; S.selected = -1; S.shuffleNextT = null; S.shuffleHistory = [];
+    pvPinned = null; qSel.clear();
+    renderQueue(); save();
     toast('Queue finished — the list was cleared');
   }, 400);
 }
@@ -2493,8 +2505,8 @@ function handleKey(e) {
     case 'ArrowDown': e.preventDefault(); changeVolume(-5); return;
     case 'Home': e.preventDefault(); player.currentTime = 0; return;
     case 'Delete': case 'Backspace':
-      if (k === 'Backspace' && !isMac) return;
-      if (activeList === 'queue' && qSel.size > 1) removeEntries(qSelected());
+      if (activeList !== 'queue' || (k === 'Backspace' && !isMac)) return;
+      if (qSel.size > 1) removeEntries(qSelected());
       else if (S.selected >= 0) removeFromQueue(S.selected);
       return;
     case 'Enter':
