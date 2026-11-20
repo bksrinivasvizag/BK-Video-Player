@@ -1802,7 +1802,7 @@ function renderYtList() {
       return `<div class="yt-row ${r.state}" data-k="${r.k}" title="${esc(r.link)}">
         <span class="thumb ytt">${thumbId ? `<img src="https://i.ytimg.com/vi/${esc(thumbId)}/mqdefault.jpg" alt="">` : ''}${r.playlist ? '<span class="tdur">☰ ' + r.items.length + '</span>' : ''}</span>
         <div class="t"><div>${esc(title)}</div><div class="sub">${esc(sub)}</div></div>
-        ${r.state === 'error' ? '' : `<span class="seg yt-seg"><button data-m="stream" class="${r.mode === 'stream' ? 'on' : ''}">Stream</button><button data-m="download" class="${r.mode === 'download' ? 'on' : ''}">Download</button></span>`}
+        ${r.state === 'error' ? '' : `<span class="seg yt-seg">${[['stream', 'Stream'], ['download', 'Download'], ['audio', 'Audio only']].map(([m, l]) => `<button data-m="${m}" class="${r.mode === m ? 'on' : ''}">${l}</button>`).join('')}</span>`}
         <button class="icon-btn small" data-act="rm" title="Remove from the list">${icon('x')}</button>
       </div>`;
     }).join('');
@@ -1810,13 +1810,16 @@ function renderYtList() {
   const ok = ytList.filter(r => r.state !== 'error');
   const vids = ok.reduce((n, r) => n + ytVideosIn(r), 0);
   const loading = ytList.some(r => r.state === 'loading');
-  const nDl = ok.filter(r => r.mode === 'download').length, nSt = ok.length - nDl;
+  const nDl = ok.filter(r => r.mode === 'download').length, nAu = ok.filter(r => r.mode === 'audio').length, nSt = ok.length - nDl - nAu;
   $('#ytCount').textContent = !ytList.length ? 'No videos yet'
-    : `${ytList.length} link${ytList.length === 1 ? '' : 's'} · ${vids} video${vids === 1 ? '' : 's'}${loading ? ' (reading…)' : ''}${ok.length ? ` · ${nSt} stream, ${nDl} download` : ''}`;
+    : `${ytList.length} link${ytList.length === 1 ? '' : 's'} · ${vids} video${vids === 1 ? '' : 's'}${loading ? ' (reading…)' : ''}` +
+      (ok.length ? ' · ' + [`${nSt} stream`, `${nDl} download`, nAu && `${nAu} audio only`].filter(Boolean).join(', ') : '');
   $('#ytSetAll').querySelectorAll('button').forEach(b => b.classList.toggle('on', ok.length > 0 && ok.every(r => r.mode === b.dataset.m)));
   const go = $('#ytGoBtn');
   go.disabled = !ok.length;
-  go.textContent = ok.length ? `Add ${vids} video${vids === 1 ? '' : 's'} to the queue` : 'Add to queue';
+  const qv = ok.filter(r => r.mode !== 'audio').reduce((n, r) => n + ytVideosIn(r), 0), av = vids - qv;
+  const vs = (n) => `${n} video${n === 1 ? '' : 's'}`;
+  go.textContent = !ok.length ? 'Add to queue' : !av ? `Add ${vs(qv)} to the queue` : !qv ? `Save the sound of ${vs(av)}` : `Add ${qv} to the queue · save sound of ${av}`;
 }
 async function ytAddAll() {
   if (!ytList.some(r => r.state !== 'error')) { toast('Add a YouTube link first'); return; }
@@ -1826,8 +1829,13 @@ async function ytAddAll() {
   closeModals();
   S.ytWhere = $('#ytWhereSel').value;
   let at = S.ytWhere === 'next' ? (S.current >= 0 ? S.current + 1 : S.queue.length) : undefined;
-  let nStream = 0, nDl = 0;
+  let nStream = 0, nDl = 0, nAudio = 0;
   for (const r of rows) {
+    if (r.mode === 'audio') {           // just the sound, saved in the downloads folder (not added to the queue)
+      await ytSaveAudio(r.link, r.playlist || (r.items[0] && r.items[0].title));
+      nAudio += r.items.length || 1;
+      continue;
+    }
     if (r.mode === 'stream') {
       r.items.forEach(rememberYT);
       const list = addToQueue(r.items.map(ytTrack), at, true);
@@ -1841,7 +1849,8 @@ async function ytAddAll() {
   }
   ytList.length = 0;
   save();
-  toast([nStream && `${nStream} streaming`, nDl && `${nDl} downloading`].filter(Boolean).join(' · ') + ' — added to the queue');
+  toast([nStream && `${nStream} streaming`, nDl && `${nDl} downloading`].filter(Boolean).join(' · ') + ((nStream || nDl) ? ' — added to the queue' : '') +
+    (nAudio ? `${(nStream || nDl) ? ' · ' : ''}saving the sound of ${nAudio} video${nAudio === 1 ? '' : 's'} as MP3` : ''));
 }
 $('#ytAddLinkBtn').onclick = () => { const v = $('#ytInput').value; ytAddLinks(v); if (ytLinksIn(v).length) $('#ytInput').value = ''; $('#ytInput').focus(); };
 $('#ytInput').addEventListener('keydown', (e) => {
@@ -1892,7 +1901,32 @@ async function ytDownload(links, replace) {
   for (const link of links) await ytDownloadOne(link, { replace });
   toast(links.length > 1 ? `Downloading ${links.length} YouTube links…` : 'Downloading from YouTube… it will be ready in the queue');
 }
+// "Audio only": the sound is saved as MP3 in the downloads folder; progress shows as messages
+const ytAudioJobs = new Map();   // job -> { title, last }
+async function ytSaveAudio(link, title) {
+  const dir = await ytDirNow();
+  const job = await api.youtube.download(link, { dir, quality: 'audio' });
+  ytAudioJobs.set(job, { title: title || 'YouTube video', last: 0, dir });
+  return job;
+}
+function ytAudioProgress(ev) {
+  const a = ytAudioJobs.get(ev.job); if (!a) return;
+  const name = ev.title ? (ev.count > 1 ? `${ev.title} (${ev.index} of ${ev.count})` : ev.title) : a.title;
+  if (ev.state === 'downloading' || ev.state === 'finishing' || ev.state === 'setup') {
+    if (Date.now() - a.last < 1500) return;
+    a.last = Date.now();
+    toast(ev.state === 'setup' ? (ev.text || 'Getting the YouTube downloader…') : `Saving the sound of “${name}”… ${Math.round(ev.progress || 0)}%`);
+    return;
+  }
+  ytAudioJobs.delete(ev.job);
+  if (ev.state === 'done') {
+    const files = ev.files || [];
+    const f = files[0] ? files[0].split(/[\\/]/).pop() : '';
+    toast(files.length > 1 ? `Saved the sound of ${files.length} videos as MP3 in ${a.dir}` : `Saved “${f}” in ${a.dir}`);
+  } else if (ev.state === 'failed') toast(`Saving the sound failed: ${ev.error}`);
+}
 api.youtube.onProgress(async (ev) => {
+  if (ytAudioJobs.has(ev.job)) { ytAudioProgress(ev); return; }
   const e = ytJobs.get(ev.job); if (!e) return;
   e.dl = { ...e.dl, ...ev };
   if (ev.title && ev.state === 'downloading') e.name = ev.count > 1 ? `${ev.title} (${ev.index} of ${ev.count})` : ev.title;
@@ -2694,7 +2728,7 @@ const appReady = (async function init() {
   S.kindFilter = ['all', 'video', 'image'].includes(cfg.kindFilter) ? cfg.kindFilter : 'all';
   S.ytDir = cfg.ytDir || ''; S.ytQuality = ['720', '1080', 'best'].includes(cfg.ytQuality) ? cfg.ytQuality : '1080';
   S.ytLibrary = cfg.ytLibrary !== false; S.ytMeta = cfg.ytMeta && typeof cfg.ytMeta === 'object' ? cfg.ytMeta : {};
-  S.ytMode = cfg.ytMode === 'download' ? 'download' : 'stream'; S.ytWhere = cfg.ytWhere === 'next' ? 'next' : 'end';
+  S.ytMode = ['stream', 'download', 'audio'].includes(cfg.ytMode) ? cfg.ytMode : 'stream'; S.ytWhere = cfg.ytWhere === 'next' ? 'next' : 'end';
   try { ytBase = await api.youtube.base(); } catch {}
   pv.muted = true;
   try { displaysList = await api.out.displays(); outStatus = await api.out.status(); } catch {}

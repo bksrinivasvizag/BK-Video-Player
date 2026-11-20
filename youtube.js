@@ -162,14 +162,16 @@ class YouTube {
       await this.ensure(job);
       if (info.cancelled) throw new Error('Cancelled');
       await fsp.mkdir(dir, { recursive: true });
+      const audioOnly = quality === 'audio';   // just the sound, saved as MP3
       const q = quality === 'best' ? '' : `[height<=${parseInt(quality, 10) || 1080}]`;
       // prefer H.264 + AAC in MP4: plays directly, smooth on every computer
       const fmt = `bv*${q}[vcodec^=avc1]+ba[ext=m4a]/bv*${q}[ext=mp4]+ba[ext=m4a]/bv*${q}+ba/b${q}/b`;
       const args = ['--newline', '--no-colors', '--progress', '--no-mtime', '--windows-filenames',
-        '-f', fmt, '--merge-output-format', 'mp4',
+        ...(audioOnly ? ['-f', 'ba[ext=m4a]/ba/b', '-x', '--audio-format', 'mp3', '--audio-quality', '192K', '--embed-metadata']
+                      : ['-f', fmt, '--merge-output-format', 'mp4']),
         '-o', path.join(dir, '%(title).120B [%(id)s].%(ext)s'),
-        '--print', 'after_move:filepath',
-        '--progress-template', 'download:BKPROG %(progress._percent_str)s|%(progress._eta_str)s|%(info.title)s|%(info.playlist_index)s|%(info.n_entries)s',
+        '--print', 'after_move:%(filepath)j',
+        '--progress-template', 'download:BKPROG %(progress._percent_str)s|%(progress._eta_str)s|%(info.playlist_index)s|%(info.n_entries)s|%(info.title)j',
         p.playlist ? '--yes-playlist' : '--no-playlist'];
       const ff = this.getFfmpeg();
       if (ff) args.push('--ffmpeg-location', ff);
@@ -182,10 +184,12 @@ class YouTube {
         if (m) {
           if (Date.now() - last < 400) return;
           last = Date.now();
-          const idx = parseInt(m[4], 10), n = parseInt(m[5], 10);
-          this.notify({ job, state: 'downloading', progress: Math.min(100, +m[1]), eta: m[2].trim(), title: m[3], index: isNaN(idx) ? 0 : idx, count: isNaN(n) ? 0 : n });
+          const idx = parseInt(m[3], 10), n = parseInt(m[4], 10);
+          let title = m[5].trim(); try { title = JSON.parse(title); } catch {}
+          this.notify({ job, state: 'downloading', progress: Math.min(100, +m[1]), eta: m[2].trim(), title: String(title || ''), index: isNaN(idx) ? 0 : idx, count: isNaN(n) ? 0 : n });
           return;
         }
+        if (l.startsWith('"')) { try { const f = JSON.parse(l); if (path.isAbsolute(f) && fs.existsSync(f)) { files.push(f); return; } } catch {} }
         if (/^ERROR:/i.test(l)) { lastErr = l.replace(/^ERROR:\s*/i, ''); return; }
         if (/^\[(Merger|ExtractAudio|VideoConvertor|FixupM3u8|MoveFiles)\]/.test(l)) { this.notify({ job, state: 'finishing', progress: 100 }); return; }
         if (path.isAbsolute(l) && fs.existsSync(l)) files.push(l);

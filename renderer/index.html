@@ -422,13 +422,14 @@
           <span id="ytCount" class="sub">No videos yet</span>
           <span class="spacer"></span>
           <span class="sub">Set all:</span>
-          <span class="seg yt-seg" id="ytSetAll"><button data-m="stream">Stream</button><button data-m="download">Download</button></span>
+          <span class="seg yt-seg" id="ytSetAll"><button data-m="stream">Stream</button><button data-m="download">Download</button><button data-m="audio">Audio only</button></span>
           <button id="ytClearList" class="link-btn" title="Remove everything from the list">Clear</button>
         </div>
         <div class="yt-list" id="ytList"></div>
         <div class="yt-help">
           <div><b>Stream</b> — plays from YouTube with YouTube's own player. Needs internet the whole time; sound uses the default speakers.</div>
           <div><b>Download</b> — saves the video first, then it plays like any file with every feature, no internet needed. Only for your own videos or videos you have permission to download.</div>
+          <div><b>Audio only</b> — saves just the sound as an MP3 file in the downloads folder (for BK Audio Player or any music player). It is not added to the video queue.</div>
         </div>
         <label class="set-row">Add to
           <select id="ytWhereSel"><option value="end">The end of the queue</option><option value="next">After the current video</option></select>
