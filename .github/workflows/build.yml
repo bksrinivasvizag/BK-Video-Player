@@ -1,8 +1,8 @@
 # Builds the Windows .exe and the Mac .dmg files on GitHub's computers.
 # - Push a tag like v1.0.0  -> builds everything and attaches it to a GitHub Release
 # - Actions tab -> "Build BK Video Player" -> "Run workflow" -> builds everything as downloadable artifacts
-# The Mac app is built twice (Apple Silicon and Intel) because the video converter (FFmpeg)
-# inside the app is a different program for each kind of Mac.
+# The Mac app is built for Apple Silicon Macs (M1 and newer) only — Intel Macs are no longer built
+# (the video converter inside, FFmpeg, is a different program for each kind of Mac).
 name: Build BK Video Player
 
 on:
@@ -27,10 +27,6 @@ jobs:
             args: --mac --arm64
             arch: arm64
             name: mac-apple-silicon
-          - os: macos-latest
-            args: --mac --x64
-            arch: x64
-            name: mac-intel
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
