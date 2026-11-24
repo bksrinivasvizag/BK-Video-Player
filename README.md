@@ -58,7 +58,7 @@ playlists, themes, settings, installer and GitHub build.
   automatic for 4K, and always while the app is minimised); the screen never sleeps while the video screen is open.
 - **Seamless:** loads the next item in advance, so looping and going to the next item happen with no black gap.
 - **Cut / Fade:** how the picture changes on TAKE, Next and AUTO — Cut is instant, Fade crossfades picture and sound (½, 1, 2 or 3 seconds, set in Settings).
-- **Pictures:** JPG, PNG, WebP, GIF, BMP, AVIF. Each one shows for the time set in Settings
+- **Pictures:** JPG, PNG, WebP, GIF, BMP, AVIF, TIFF (shown from a copy made by FFmpeg). Each one shows for the time set in Settings
   (or per picture in the preview). In Studio, pictures stay on the screen until you press Next / TAKE.
   - **Size:** Fit to screen · Fill screen (edges cut) · Stretch · Original size (real pixels, centred) · Original size, shrink if too big.
     Set the default in Settings → Pictures, or per picture in the preview (**Size**), by right-click, or with Shift + S.

@@ -7,7 +7,7 @@ const fsp = fs.promises;
 const crypto = require('crypto');
 const os = require('os');
 const { spawn } = require('child_process');
-const { pathToFileURL } = require('url');
+const { pathToFileURL, fileURLToPath } = require('url');
 
 function setLow(p, low) {
   try { if (p && p.pid) os.setPriority(p.pid, low ? os.constants.priority.PRIORITY_BELOW_NORMAL : os.constants.priority.PRIORITY_NORMAL); } catch {}
@@ -23,7 +23,9 @@ try {
 
 // Played directly by the built-in (Chromium) player
 const NATIVE_EXT = new Set(['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.ogv']);
-const PIC_EXT = new Set(['.jpg', '.jpeg', '.jfif', '.png', '.webp', '.gif', '.bmp', '.avif']);
+const PIC_EXT = new Set(['.jpg', '.jpeg', '.jfif', '.png', '.webp', '.gif', '.bmp', '.avif', '.tif', '.tiff']);
+// pictures Chromium can't show: they are served as a PNG copy (see pictureCopy and the bkpic: address in main.js)
+const PIC_COPY_EXT = new Set(['.tif', '.tiff']);
 const NATIVE_V = new Set(['h264', 'vp8', 'vp9', 'av1', 'theora']);
 const NATIVE_A = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac']);
 
@@ -38,9 +40,11 @@ class Media {
     this.pending = [];                          // probe jobs (newest first)
     this.probing = 0;
     this.waiters = new Map();                   // path -> [resolve]
+    this.inFlight = new Set();                  // paths FFmpeg is reading right now
     this.jobs = new Map();                      // path -> conversion job
     this.convQueue = [];                        // background conversion order
     this.running = new Set();                   // running ffmpeg processes
+    this.picJobs = new Map();                   // PNG copy path -> promise (TIFF pictures being copied)
     try { this.info = JSON.parse(fs.readFileSync(this.infoFile, 'utf8')); } catch { this.info = {}; }
     fs.mkdirSync(this.cacheDir, { recursive: true });
     fs.mkdirSync(this.thumbDir, { recursive: true });
@@ -113,6 +117,7 @@ class Media {
     return new Promise((resolve) => {
       if (!this.waiters.has(p)) this.waiters.set(p, []);
       this.waiters.get(p).push(resolve);
+      if (this.inFlight.has(p)) return;          // already being read: one FFmpeg run answers everyone waiting
       const at = this.pending.indexOf(p);
       if (at >= 0) this.pending.splice(at, 1);
       this.pending.unshift(p);
@@ -124,11 +129,11 @@ class Media {
     while (this.probing < 2 && this.pending.length) this.probeOne(this.pending.shift());
   }
   async probeOne(p) {
-    if (!p) return;
-    this.probing++;
+    if (!p || this.inFlight.has(p)) return;
+    this.probing++; this.inFlight.add(p);
     let out;
     try { out = await this.probe(p); } catch (e) { out = { error: 'missing', native: false }; }
-    this.probing--;
+    this.probing--; this.inFlight.delete(p);
     const ws = this.waiters.get(p) || []; this.waiters.delete(p);
     ws.forEach(r => r(out));
     this.pump();
@@ -165,7 +170,7 @@ class Media {
   async probePic(p, key) {
     const cached = this.info[key];
     if (cached && cached.kind === 'image' && (!cached.thumbPath || fs.existsSync(cached.thumbPath))) return { ...cached, native: true };
-    const own = pathToFileURL(p).href;
+    const own = PIC_COPY_EXT.has(path.extname(p).toLowerCase()) ? null : pathToFileURL(p).href;   // a TIFF can't be its own thumbnail
     if (!this.available) return { kind: 'image', duration: 0, thumb: own, native: true };
     const thumbPath = path.join(this.thumbDir, this.hash(key) + '.jpg');
     const r = await this.run(['-hide_banner', '-nostdin', '-y', '-i', p, '-frames:v', '1', '-vf', 'scale=320:-2', '-q:v', '5', thumbPath]);
@@ -259,6 +264,24 @@ class Media {
     this.notify({ path: job.path, state: job.state, progress: job.progress, url: job.url, error: job.error });
   }
 
+  // ---------- pictures Chromium can't show (TIFF): a PNG copy, made once and kept with the converted videos ----------
+  async pictureCopy(p) {
+    if (!ffmpegPath || !PIC_COPY_EXT.has(path.extname(p).toLowerCase())) return null;
+    const key = await this.keyFor(p);
+    const out = path.join(this.cacheDir, this.hash(key) + '.png');
+    if (fs.existsSync(out)) { fsp.utimes(out, new Date(), new Date()).catch(() => {}); return out; }
+    if (this.picJobs.has(out)) return this.picJobs.get(out);       // the same picture asked for twice (preview + screen)
+    const job = (async () => {
+      const part = out + '.part';
+      const r = await this.run(['-hide_banner', '-nostdin', '-y', '-i', p, '-frames:v', '1', '-c:v', 'png', '-f', 'image2pipe', part], null, { low: false });
+      if (r.code === 0 && fs.existsSync(part)) { try { await fsp.rename(part, out); } catch {} }
+      else fsp.unlink(part).catch(() => {});
+      return fs.existsSync(out) ? out : null;
+    })();
+    this.picJobs.set(out, job);
+    try { return await job; } finally { this.picJobs.delete(out); }
+  }
+
   // ---------- converted copies on disk ----------
   async cacheSize() {
     let total = 0, files = 0;
@@ -267,8 +290,16 @@ class Media {
     }
     return { bytes: total, files };
   }
-  async clearCache() {
+  // keepUrls: file:// addresses of copies in use (the one on screen) — those stay
+  async clearCache(keepUrls = []) {
     const active = new Set([...this.jobs.values()].map(j => path.basename(j.out)));
+    for (const o of this.picJobs.keys()) active.add(path.basename(o));
+    for (const u of keepUrls) {
+      try {
+        const f = fileURLToPath(String(u).split('?')[0]);
+        if (path.dirname(path.resolve(f)) === path.resolve(this.cacheDir)) active.add(path.basename(f));
+      } catch {}
+    }
     for (const f of await fsp.readdir(this.cacheDir).catch(() => [])) {
       if (active.has(f) || active.has(f.replace(/\.part$/, ''))) continue;
       await fsp.unlink(path.join(this.cacheDir, f)).catch(() => {});   // a file that is playing right now stays
@@ -295,4 +326,4 @@ class Media {
   }
 }
 
-module.exports = { Media, NATIVE_EXT, getFfmpegPath: () => ffmpegPath };
+module.exports = { Media, NATIVE_EXT, PIC_COPY_EXT, getFfmpegPath: () => ffmpegPath };

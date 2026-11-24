@@ -19,10 +19,11 @@ contextBridge.exposeInMainWorld('api', {
   watchFolders: (roots) => ipcRenderer.invoke('library:watch', roots),
   onLibraryChanged: (cb) => ipcRenderer.on('library:changed', (_e, root) => cb(root)),
   setGlobalShortcuts: (on) => ipcRenderer.invoke('shortcuts:set', on),
+  shortcutsTaken: () => ipcRenderer.invoke('shortcuts:taken'),
   pickImage: () => ipcRenderer.invoke('dialog:pickImage'),
   playlists: {
     list: () => ipcRenderer.invoke('playlists:list'),
-    save: (name, paths, starts) => ipcRenderer.invoke('playlists:save', name, paths, starts),
+    save: (name, paths, starts, durs, fits) => ipcRenderer.invoke('playlists:save', name, paths, starts, durs, fits),
     load: (name) => ipcRenderer.invoke('playlists:load', name),
     remove: (name) => ipcRenderer.invoke('playlists:delete', name),
     exportM3U: (paths, name) => ipcRenderer.invoke('m3u:export', paths, name),
@@ -33,7 +34,7 @@ contextBridge.exposeInMainWorld('api', {
     prepare: (p, opts) => ipcRenderer.invoke('media:prepare', p, opts),
     setCaps: (caps) => ipcRenderer.invoke('media:caps', caps),
     cacheSize: () => ipcRenderer.invoke('media:cacheSize'),
-    clearCache: () => ipcRenderer.invoke('media:clearCache'),
+    clearCache: (keepUrls) => ipcRenderer.invoke('media:clearCache', keepUrls),
     onProgress: (cb) => ipcRenderer.on('media:progress', (_e, ev) => cb(ev)),
   },
   out: {

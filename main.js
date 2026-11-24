@@ -1,15 +1,18 @@
 // BK Video Player — Electron main process (Windows + macOS)
-const { app, BrowserWindow, ipcMain, dialog, shell, session, globalShortcut, screen, Menu, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, globalShortcut, screen, Menu, powerSaveBlocker, protocol } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
 const { pathToFileURL } = require('url');
-const { Media, getFfmpegPath } = require('./media');
+const { Media, PIC_COPY_EXT, getFfmpegPath } = require('./media');
 const { YouTube } = require('./youtube');
 
 const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.qt', '.webm', '.mkv', '.ogv', '.ogm', '.avi', '.divx', '.xvid', '.wmv', '.asf',
   '.flv', '.f4v', '.mpg', '.mpeg', '.mpe', '.m2v', '.vob', '.ts', '.mts', '.m2ts', '.3gp', '.3g2', '.mxf', '.dv', '.rm', '.rmvb']);
-const PIC_EXT = new Set(['.jpg', '.jpeg', '.jfif', '.png', '.webp', '.gif', '.bmp', '.avif']);
+const PIC_EXT = new Set(['.jpg', '.jpeg', '.jfif', '.png', '.webp', '.gif', '.bmp', '.avif', '.tif', '.tiff']);
+// TIFF pictures are shown from bkpic://local/?p=<path>, which answers with a PNG copy made by FFmpeg
+protocol.registerSchemesAsPrivileged([{ scheme: 'bkpic', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+const picUrl = (p) => PIC_COPY_EXT.has(path.extname(p).toLowerCase()) ? 'bkpic://local/?p=' + encodeURIComponent(p) : pathToFileURL(p).href;
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'];
 
 const isMac = process.platform === 'darwin';
@@ -53,7 +56,7 @@ function makeTrack(p, root) {
   const rel = path.relative(r, path.dirname(p));
   return {
     path: p,
-    url: pathToFileURL(p).href,
+    url: picUrl(p),
     name: path.basename(p, ext),
     ext: ext.slice(1).toUpperCase(),
     root: r,
@@ -171,6 +174,7 @@ function displays() {
 }
 // playOn = { mode: 'window' } | { mode: 'screen', id, n }
 let outStatus = { mode: 'window', visible: false };
+let outPlacingUntil = 0;   // window moves before this time are the app's own (not saved as the user's window size)
 let wanted = null;   // a screen that was unplugged — go back to it when it returns
 
 function findDisplay(sel) {
@@ -205,10 +209,10 @@ function createOutWin() {
   outWin.on('close', (e) => {
     if (quitting) return;
     e.preventDefault();
-    hideOut();
-    send('out:event', { type: 'closed' });
+    closeOut();
   });
   const rememberOut = () => {
+    if (Date.now() < outPlacingUntil) return;          // the app itself is moving it (leaving a screen), not the user
     if (!outWin || outWin.isDestroyed() || outStatus.mode !== 'window' || outWin.isFullScreen() || outWin.isSimpleFullScreen?.()) return;
     config.outBounds = outWin.getBounds(); saveConfigSoon();
   };
@@ -277,6 +281,12 @@ function hideOut() {
   keepAwake(false);
   outStatus.visible = false; sendStatus();
 }
+// ✕ on the video window: pause as well, so a hidden video doesn't keep playing with sound
+function closeOut() {
+  if (outWin && !outWin.isDestroyed() && outReady) outWin.webContents.send('cmd', { cmd: 'pause' });
+  hideOut();
+  send('out:event', { type: 'closed' });
+}
 function windowBounds() {
   let b = config.outBounds;
   if (b && onScreen(b)) return b;
@@ -286,10 +296,16 @@ function windowBounds() {
 }
 function placeOnScreen() {
   const d = findDisplay(outStatus);
-  if (!d || !outWin) return;
+  if (!d || !outWin || outWin.isDestroyed()) return;
   const b = d.bounds;
   if (isMac) {
-    if (outWin.isSimpleFullScreen()) outWin.setSimpleFullScreen(false);
+    if (outWin.isSimpleFullScreen()) {
+      // already covering that screen: switching full screen off and on again hides / shows the menu bar
+      // and Dock, which changes the screen's work area and sends another display change (an endless loop)
+      const c = outWin.getBounds();
+      if (c.x === b.x && c.y === b.y && c.width === b.width && c.height === b.height) return;
+      outWin.setSimpleFullScreen(false);
+    }
     outWin.setBounds(b);
     outWin.setSimpleFullScreen(true);     // covers the menu bar and Dock without opening a new Space
   } else {
@@ -329,10 +345,15 @@ function applyPlayOn(notify = true) {
     applyFlags();
     if (outWin.isVisible()) placeOnScreen();
   } else {
-    if (isMac && outWin.isSimpleFullScreen()) outWin.setSimpleFullScreen(false);
+    const wb = windowBounds();                 // read the saved size before anything below can change it
+    outPlacingUntil = Date.now() + 1000;
+    const wasFull = isMac && outWin.isSimpleFullScreen();
+    if (wasFull) outWin.setSimpleFullScreen(false);
     if (outWin.isFullScreen()) outWin.setFullScreen(false);
     applyFlags();
-    outWin.setBounds(windowBounds());
+    outWin.setBounds(wb);
+    // macOS puts back the screen-sized frame a moment after simple full screen ends → set the window size again
+    if (wasFull) for (const ms of [150, 450]) setTimeout(() => { if (outWin && !outWin.isDestroyed() && outStatus.mode === 'window') outWin.setBounds(wb); }, ms);
   }
   if (outReady) outWin.webContents.send('cmd', { cmd: 'mode', mode: outStatus.mode });
   outStatus.full = false;
@@ -349,7 +370,20 @@ function setPlayOn(sel) {
   applyPlayOn();
   return outStatus;
 }
+// Only screens being added, removed, moved, resized or rescaled matter. The work area (menu bar, Dock,
+// taskbar) is left out on purpose: the video going full screen changes it, and reacting to that would
+// place the video again, change it again… (the Screen 2 freeze on macOS).
+let displaysSig = '';
+const displaysSignature = () => JSON.stringify(screen.getAllDisplays().map(d => [d.id, d.bounds, d.scaleFactor, d.rotation]));
+let displaysTimer = null;
+function displaysChangedSoon(ms) {
+  clearTimeout(displaysTimer);                 // one timer: a burst of events gives one update
+  displaysTimer = setTimeout(() => { displaysTimer = null; onDisplaysChanged(); }, ms);
+}
 function onDisplaysChanged() {
+  const sig = displaysSignature();
+  if (sig === displaysSig) return;
+  displaysSig = sig;
   const list = displays();
   // the screen we were showing on was unplugged → keep playing in a window
   if (outStatus.mode === 'screen' && !list.some(d => d.id === outStatus.id)) {
@@ -375,12 +409,18 @@ const GLOBAL_KEYS = {
   'CommandOrControl+Alt+W': 'toWindow',
   'CommandOrControl+Alt+T': 'take',
 };
+// returns the keys another app already holds (register() gives false for those, e.g. BK Audio Player)
+let shortcutsTaken = [];
 function applyGlobalShortcuts(enabled) {
   globalShortcut.unregisterAll();
-  if (!enabled) return;
+  shortcutsTaken = [];
+  if (!enabled) return shortcutsTaken;
   for (const [acc, cmd] of Object.entries(GLOBAL_KEYS)) {
-    try { globalShortcut.register(acc, () => send('command', cmd)); } catch {}
+    let ok = false;
+    try { ok = globalShortcut.register(acc, () => send('command', cmd)); } catch {}
+    if (!ok) shortcutsTaken.push(acc);
   }
+  return shortcutsTaken;
 }
 
 // ---------- IPC ----------
@@ -447,7 +487,8 @@ ipcMain.handle('library:watch', (_e, roots) => {
   }
   return true;
 });
-ipcMain.handle('shortcuts:set', (_e, enabled) => { applyGlobalShortcuts(enabled); return true; });
+ipcMain.handle('shortcuts:set', (_e, enabled) => applyGlobalShortcuts(enabled));
+ipcMain.handle('shortcuts:taken', () => shortcutsTaken);
 
 // playlists (stored as JSON in the app's data folder)
 const safeName = (n) => String(n).replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 100) || 'Playlist';
@@ -463,16 +504,23 @@ ipcMain.handle('playlists:list', async () => {
   }
   return list.sort((a, b) => b.saved - a.saved);
 });
-ipcMain.handle('playlists:save', async (_e, name, paths, starts) => {
+ipcMain.handle('playlists:save', async (_e, name, paths, starts, durs, fits) => {
   await fsp.mkdir(playlistDir, { recursive: true });
-  await fsp.writeFile(path.join(playlistDir, safeName(name) + '.json'), JSON.stringify({ name, saved: Date.now(), paths, starts }, null, 2));
+  await fsp.writeFile(path.join(playlistDir, safeName(name) + '.json'), JSON.stringify({ name, saved: Date.now(), paths, starts, durs, fits }, null, 2));
   return true;
 });
 ipcMain.handle('playlists:load', async (_e, name) => {
   const d = JSON.parse(await fsp.readFile(path.join(playlistDir, safeName(name) + '.json'), 'utf8'));
   const out = [];
   for (const [k, p] of (d.paths || []).entries()) {
-    try { await fsp.access(p); const t = makeTrack(p); if (d.starts && d.starts[k]) t.startAt = d.starts[k]; out.push(t); } catch {}
+    try {
+      await fsp.access(p);
+      const t = makeTrack(p);
+      if (d.starts && d.starts[k]) t.startAt = d.starts[k];
+      if (t.kind === 'image' && d.durs && d.durs[k] !== null && d.durs[k] !== undefined) t.imgDur = d.durs[k];   // picture's own "Show for"
+      if (t.kind === 'image' && d.fits && d.fits[k]) t.imgFit = d.fits[k];                                       // and "Size"
+      out.push(t);
+    } catch {}
   }
   return { tracks: out, missing: (d.paths || []).length - out.length };
 });
@@ -514,7 +562,7 @@ ipcMain.handle('media:info', (_e, p, urgent) => media.getInfo(p, urgent));
 ipcMain.handle('media:prepare', (_e, p, opts) => media.prepare(p, opts || {}));
 ipcMain.handle('media:caps', (_e, caps) => { Object.assign(media.caps, caps || {}); return { ffmpeg: media.available }; });
 ipcMain.handle('media:cacheSize', () => media.cacheSize());
-ipcMain.handle('media:clearCache', () => media.clearCache());
+ipcMain.handle('media:clearCache', (_e, keepUrls) => media.clearCache(Array.isArray(keepUrls) ? keepUrls : []));
 
 // ---- YouTube ----
 const ytDefaultDir = () => path.join(app.getPath('videos'), 'BK Video Player', 'YouTube');
@@ -570,7 +618,7 @@ ipcMain.on('outwin:frame', (_e, url) => send('out:frame', url));
 ipcMain.on('outwin:key', (_e, k) => send('out:key', k));
 ipcMain.on('outwin:ctl', (_e, action) => {
   if (!outWin || outStatus.mode !== 'window') return;
-  if (action === 'close') { hideOut(); send('out:event', { type: 'closed' }); }
+  if (action === 'close') closeOut();
   if (action === 'fullscreen') {
     if (isOutFull() || outWin.isMaximized()) exitOutFull();
     else {
@@ -612,15 +660,28 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, cb) => cb(true));
 
   media = new Media(userDir, (ev) => send('media:progress', ev));
+  protocol.handle('bkpic', async (req) => {
+    let p = '';
+    try { p = new URL(req.url).searchParams.get('p') || ''; } catch {}
+    const out = p && path.isAbsolute(p) ? await media.pictureCopy(p).catch(() => null) : null;   // only TIFF files are answered
+    const buf = out ? await fsp.readFile(out).catch(() => null) : null;
+    if (!buf) return new Response('', { status: 404 });
+    // CORS so the video screen can draw it into the small live picture without tainting its canvas
+    return new Response(buf, { headers: { 'content-type': 'image/png', 'access-control-allow-origin': '*' } });
+  });
   yt = new YouTube(userDir, getFfmpegPath, (ev) => send('yt:progress', ev));
   await yt.startServer(path.join(__dirname, 'renderer', 'yt.html'));
   // keep the YouTube downloader up to date (YouTube changes often)
   setTimeout(() => { if (yt.installed) yt.update().catch(() => {}); }, 60000);
   createWindow();
   applyGlobalShortcuts(config.globalShortcuts !== false);
-  screen.on('display-added', () => setTimeout(onDisplaysChanged, 500));
-  screen.on('display-removed', () => setTimeout(onDisplaysChanged, 300));
-  screen.on('display-metrics-changed', () => setTimeout(onDisplaysChanged, 300));
+  displaysSig = displaysSignature();
+  screen.on('display-added', () => displaysChangedSoon(500));
+  screen.on('display-removed', () => displaysChangedSoon(300));
+  screen.on('display-metrics-changed', (_e, _d, changed) => {
+    if (Array.isArray(changed) && changed.length && changed.every(m => m === 'workArea')) return;
+    displaysChangedSoon(300);
+  });
 
   app.on('activate', () => { if (!win) createWindow(); });
 });

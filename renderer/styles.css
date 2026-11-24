@@ -410,9 +410,10 @@ body.resizing-col { cursor: col-resize; } body.resizing-row { cursor: row-resize
 
 /* playing indicator in the queue */
 .eq { display: inline-flex; align-items: flex-end; justify-content: center; gap: 2px; height: 12px; width: 14px; }
-.eq i { width: 3px; height: 40%; background: currentColor; border-radius: 1px; animation: eq .9s ease-in-out infinite; }
-.eq i:nth-child(2) { animation-delay: -.3s; } .eq i:nth-child(3) { animation-delay: -.6s; }
-@keyframes eq { 0%, 100% { height: 30%; } 50% { height: 100%; } }
+/* the bars are moved a few times a second by app.js (eqTick): a running CSS animation, even a transform one,
+   makes the whole window redraw 60 times a second (measured: about 12% GPU while a video plays) */
+.eq i { width: 3px; height: 100%; background: currentColor; border-radius: 1px; transform-origin: 50% 100%; transform: scaleY(.4); }
+.eq i:nth-child(2) { transform: scaleY(.8); } .eq i:nth-child(3) { transform: scaleY(.55); }
 /* folder whose drive / path is not available */
 .folder.missing .sub { color: #ff8a65; }
 .folder.missing .count { background: #ff8a6533; color: #ff8a65; }

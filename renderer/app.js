@@ -82,7 +82,7 @@ const fmtTime = (s) => {
 };
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 let toastTimer;
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600); }
+function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms); }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 function hashHue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; }
 
@@ -145,6 +145,8 @@ const asked = new Set();
 const playable = new Map();   // path -> { state: native | ready | queued | converting | failed, url, progress }
 let favSet = new Set();
 let fading = false;
+let posFrozen = false;        // stopped: the saved place stays as it was until something plays again
+const shuffleDone = new Set(); // queue items already played in this shuffle round
 let ffmpegOk = true;
 
 // pictures stay on screen for a set time; in Studio (theme or layout) they stay until you press Next
@@ -432,7 +434,8 @@ function ensureInfo(t, urgent = false) {
     applyInfo(t.path);
   }).catch(() => info.set(t.path, {}));
 }
-const thumbImg = (t) => { const inf = info.get(t.path); return inf && inf.thumb ? `<img src="${esc(inf.thumb)}" alt="" decoding="async">` : ''; };
+// loading="lazy": thumbnails of rows scrolled out of sight are not loaded or kept in memory
+const thumbImg = (t) => { const inf = info.get(t.path); return inf && inf.thumb ? `<img src="${esc(inf.thumb)}" alt="" decoding="async" loading="lazy">` : ''; };
 const thumbHtml = (t) => `<span class="thumb ${isPic(t) ? 'pic' : ''} ${isYT(t) || isDL(t) ? 'ytt' : ''}">${thumbImg(t)}${isYT(t) ? '<span class="yt-badge">▶</span>' : ''}</span>`;
 const durText = (t) => isDL(t) ? '' : isPic(t) ? (imgDur(t) ? fmtTime(imgDur(t)) : '∞') : (durations.get(t.path) ? fmtTime(durations.get(t.path)) : '');
 const metaText = (t) => {
@@ -450,7 +453,7 @@ function applyInfo(p) {
   document.querySelectorAll('.row[data-path]').forEach((row) => {
     if (row.dataset.path !== p) return;
     const th = row.querySelector('.thumb');
-    if (th && inf.thumb && !th.querySelector('img')) th.insertAdjacentHTML('afterbegin', `<img src="${esc(inf.thumb)}" alt="" decoding="async">`);
+    if (th && inf.thumb && !th.querySelector('img')) th.insertAdjacentHTML('afterbegin', `<img src="${esc(inf.thumb)}" alt="" decoding="async" loading="lazy">`);
     const d = row.querySelector('.dur');
     if (d && !d.textContent && inf.duration) d.textContent = fmtTime(inf.duration);
   });
@@ -816,7 +819,7 @@ function renderQueue() {
   el.innerHTML = S.queue.map((t, i) => {
     ensureInfo(t);
     const cur = i === S.current;
-    const lead = cur ? `<span class="num">${player.paused ? icon('pause') : '<span class="eq"><i></i><i></i><i></i></span>'}</span>` :
+    const lead = cur ? `<span class="num">${playingLead()}</span>` :
       `<span class="num">${studio ? String(i + 1).padStart(2, '0') : i + 1}</span>`;
     return `
     <div class="row q ${cur ? 'cur' : ''} ${qSel.has(t) ? 'sel' : ''} ${S.current > i && !S.shuffle ? 'played' : ''}" data-i="${i}" data-path="${esc(t.path)}" draggable="true" title="${esc(t.path)}">
@@ -947,12 +950,24 @@ function skipAfterError(token) {
   if (errorRun >= S.queue.length) { toast("Couldn't play anything in the queue"); errorRun = 0; return; }
   setTimeout(() => { if (token === playToken) next(true); }, 900);
 }
+// where a long video was left last time (0 = start from the beginning / its own start point)
+function resumeAt(t) {
+  if (!t || isPic(t) || t.startAt || !S.resumeLong) return 0;
+  const r = S.resume[t.path] || 0, d = durations.get(t.path) || 0;
+  return r > 5 && (!d || (d >= LONG_TRACK && r < d - 15)) ? r : 0;
+}
 async function playIndex(i, { autoplay = true, startAt, already = false } = {}) {
   if (!Number.isInteger(i) || i < 0 || i >= S.queue.length || !S.queue[i]) return;
   cancelFade(); sleepStopping = false; waitingNext = false;
+  rememberPosition();      // the video being left (Next, double-click…) — its time is still the old one here
+  posFrozen = false;
   S.current = i;
   const t = S.queue[i];
   counted = false;
+  if (S.shuffle) {         // shuffle round: start a new one only once every item has played
+    if (shuffleDone.has(t) && S.queue.every(x => shuffleDone.has(x))) shuffleDone.clear();
+    shuffleDone.add(t);
+  }
   if (S.shuffleNextT === t) S.shuffleNextT = null;
   if (pvPinned === t) pvPinned = null;
   const token = ++playToken;
@@ -961,10 +976,7 @@ async function playIndex(i, { autoplay = true, startAt, already = false } = {}) 
   if (already) { preKey = ''; schedulePreload(); save(); return; }   // the video screen already switched (Seamless)
   let start = isPic(t) ? 0 : (startAt !== undefined ? startAt : (t.startAt || 0));
   let resumed = false;
-  if (!isPic(t) && startAt === undefined && !t.startAt && S.resumeLong) {
-    const r = S.resume[t.path] || 0, d = durations.get(t.path) || 0;
-    if (r > 5 && (!d || (d >= LONG_TRACK && r < d - 15))) { start = r; resumed = true; }
-  }
+  if (startAt === undefined) { const r = resumeAt(t); if (r) { start = r; resumed = true; } }
   const r = await prepareTrack(t, { urgent: true });
   if (token !== playToken) return;
   if (r.state === 'native' || r.state === 'ready') {
@@ -1002,6 +1014,7 @@ function togglePlay() {
   }
   if (pendingPlay) { toast('Still preparing this video — it will start by itself'); return; }
   if (!player.src) return playIndex(S.current);
+  if (player.paused && posFrozen && resumeAt(S.queue[S.current])) return playIndex(S.current);   // after Stop: carry on where it stopped
   if (player.paused) { cancelFade(); player.play(); } else player.pause();
 }
 function clearCurrentPlayback() {
@@ -1016,7 +1029,11 @@ function clearCurrentPlayback() {
 function stop(silent) {
   cancelFade();
   pgCovered = true;
-  if (player.src) player.stop();
+  if (player.src) {
+    rememberPosition();    // save the place first: after Stop the time reads 0, which would erase it
+    posFrozen = true;
+    player.stop();
+  }
   if (!silent) renderQueue();
 }
 // what plays after the current item (shown in the preview)
@@ -1024,9 +1041,14 @@ function upNext() {
   const n = S.queue.length; if (!n) return -1;
   if (S.current < 0) return S.selected >= 0 && S.selected < n ? S.selected : 0;
   if (S.shuffle && n > 1) {
+    // nothing repeats before every other item has played; after that the queue ends, or Loop all starts a new round
+    const fresh = [];
+    for (let k = 0; k < n; k++) if (k !== S.current && !shuffleDone.has(S.queue[k])) fresh.push(k);
+    if (!fresh.length && S.loopMode !== 'all') { S.shuffleNextT = null; return -1; }
     let j = S.queue.indexOf(S.shuffleNextT);
-    if (j < 0 || j === S.current) {
-      do { j = Math.floor(Math.random() * n); } while (j === S.current);
+    if (j < 0 || j === S.current || (fresh.length && shuffleDone.has(S.shuffleNextT))) {
+      const pool = fresh.length ? fresh : [...S.queue.keys()].filter(k => k !== S.current);
+      j = pool[Math.floor(Math.random() * pool.length)];
       S.shuffleNextT = S.queue[j];
     }
     return j;
@@ -1196,6 +1218,7 @@ player.addEventListener('loadedmetadata', () => {
 let lastSave = 0;
 let counted = false;
 function rememberPosition() {
+  if (posFrozen) return;
   const t = S.queue[S.current];
   if (!t || isPic(t) || !S.resumeLong || !(player.duration >= LONG_TRACK)) return;
   const c = player.currentTime;
@@ -1211,10 +1234,24 @@ player.addEventListener('timeupdate', () => {
   if (Date.now() - lastSave > 15000) { lastSave = Date.now(); rememberPosition(); save(); }
 });
 player.addEventListener('pause', () => { rememberPosition(); save(); });
+player.addEventListener('play', () => { posFrozen = false; });
 
+function playingLead() { return player.paused ? icon('pause') : '<span class="eq"><i></i><i></i><i></i></span>'; }
+// the playing bars move about 4 times a second (see .eq in styles.css), and not at all while the window is hidden
+const EQ_FRAMES = [[.4, .9, .6], [.8, .5, 1], [.55, 1, .4], [1, .65, .75], [.6, .35, .9]];
+let eqFrame = 0;
+setInterval(() => {
+  if (document.hidden || player.paused) return;
+  const bars = document.querySelectorAll('.eq i'); if (!bars.length) return;
+  const f = EQ_FRAMES[eqFrame = (eqFrame + 1) % EQ_FRAMES.length];
+  bars.forEach((b, k) => { b.style.transform = `scaleY(${f[k % 3]})`; });
+}, 260);
 function updatePlayState() {
   setIcon($('#playBtn'), player.paused ? 'play' : 'pause');
-  renderQueue();
+  // play / pause only changes the current row's icon: update that row instead of redrawing the whole queue
+  const row = qList.querySelector('.row.q.cur');
+  const num = row && +row.dataset.i === S.current && row.querySelector('.num');
+  if (num) num.innerHTML = playingLead(); else renderQueue();
   renderPlayOn();
 }
 const seek = $('#seek');
@@ -1301,7 +1338,7 @@ function setLoop(mode) {
 $('#loopAllBtn').onclick = () => { setLoop(S.loopMode === 'all' ? 'off' : 'all'); toast(S.loopMode === 'all' ? 'Loop all: on' : 'Loop: off'); };
 $('#loopOneBtn').onclick = () => { setLoop(S.loopMode === 'one' ? 'off' : 'one'); toast(S.loopMode === 'one' ? 'Loop one: on' : 'Loop: off'); };
 function cycleLoop() { const m = { off: 'all', all: 'one', one: 'off' }[S.loopMode]; setLoop(m); toast(m === 'off' ? 'Loop: off' : `Loop ${m}: on`); }
-function setShuffle(on) { S.shuffle = on; S.shuffleHistory = []; S.shuffleNextT = null; $('#shuffleBtn').classList.toggle('on', on); renderQueue(); updateQueueTitle(); save(); }
+function setShuffle(on) { S.shuffle = on; S.shuffleHistory = []; S.shuffleNextT = null; shuffleDone.clear(); if (on && S.queue[S.current]) shuffleDone.add(S.queue[S.current]); $('#shuffleBtn').classList.toggle('on', on); renderQueue(); updateQueueTitle(); save(); }
 $('#shuffleBtn').onclick = () => { setShuffle(!S.shuffle); toast(S.shuffle ? 'Shuffle: on' : 'Shuffle: off'); };
 function setSeamless(on, notify) {
   S.seamless = !!on;
@@ -1865,7 +1902,8 @@ async function savePlaylist() {
   const name = $('#plName').value.trim();
   if (!name) return toast('Type a name for the playlist');
   if (!S.queue.length) return toast('The queue is empty');
-  await api.playlists.save(name, S.queue.map(t => t.path), S.queue.map(t => t.startAt || 0));
+  await api.playlists.save(name, S.queue.map(t => t.path), S.queue.map(t => t.startAt || 0),
+    S.queue.map(t => (t.imgDur === undefined ? null : t.imgDur)), S.queue.map(t => t.imgFit || ''));   // a picture's own "Show for" and "Size"
   $('#plName').value = ''; renderPlaylists(); toast(`Saved playlist “${name}”`);
 }
 $('#plSaveBtn').onclick = savePlaylist;
@@ -2250,7 +2288,14 @@ $('#settingsBtn').onclick = () => openSettings();
 $('#themeSelect').addEventListener('change', (e) => applyTheme(e.target.value));
 $('#themeCards').addEventListener('click', (e) => { const b = e.target.closest('[data-theme]'); if (b) applyTheme(b.dataset.theme); });
 $('#fadeLen').addEventListener('change', (e) => { S.fadeLen = +e.target.value; save(); });
-$('#globalKeys').addEventListener('change', (e) => { S.globalShortcuts = e.target.checked; api.setGlobalShortcuts(S.globalShortcuts); save(); });
+$('#globalKeys').addEventListener('change', async (e) => { S.globalShortcuts = e.target.checked; save(); warnTakenKeys(await api.setGlobalShortcuts(S.globalShortcuts)); });
+// another app (e.g. BK Audio Player) already holds some of the global keys: say which, instead of failing silently
+const KEY_NAMES = { CommandOrControl: isMac ? '⌘' : 'Ctrl', Alt: isMac ? '⌥' : 'Alt', Shift: isMac ? '⇧' : 'Shift', Left: '←', Right: '→', Up: '↑', Down: '↓' };
+function warnTakenKeys(taken) {
+  if (!Array.isArray(taken) || !taken.length) return;
+  const names = taken.map(acc => acc.split('+').map(p => KEY_NAMES[p] || p).join(isMac ? '' : '+'));
+  toast(`Another app is already using ${names.join(', ')} — ${names.length > 1 ? 'these global shortcuts' : 'this global shortcut'} won't work in BK Video Player`, 8000);
+}
 if (isMac) document.querySelectorAll('.mod').forEach(m => m.textContent = '⌘');
 // video screen
 function pushOutSettings() {
@@ -2318,8 +2363,9 @@ async function refreshCacheInfo() {
     : 'Converter (FFmpeg) not found — only MP4, MOV, WebM and MKV can be played. Reinstall the app to fix this.';
 }
 $('#cacheClear').onclick = async () => {
-  await api.media.clearCache();
   const cur = S.queue[S.current];
+  const inUse = [player.src, cur && playable.get(cur.path)?.url].filter(Boolean);   // the copy on screen stays
+  await api.media.clearCache(inUse);
   for (const [p, r] of [...playable]) if (r.state === 'ready' && (!cur || cur.path !== p)) playable.delete(p);
   preKey = ''; schedulePreload();
   refreshCacheInfo(); toast('Converted copies cleared');
@@ -2404,9 +2450,9 @@ function stepSpeed(dir) {
   setSpeed(v[clamp((i < 0 ? 3 : i) + dir, 0, v.length - 1)]);
 }
 function cycleSleep() {
-  const steps = ['0', '15', '30', '60', 'end'];
-  const cur = !S.sleep ? '0' : S.sleep.mode === 'end' ? 'end' : null;
-  const nx = cur ? cycle(steps, cur) : '0';
+  // Off → 15 → 30 → 60 min → After this video → Off (a time picked in the menu goes on to the next longer step)
+  const steps = ['15', '30', '60'];
+  const nx = !S.sleep ? '15' : S.sleep.mode === 'end' ? '0' : (steps.find(s => +s > (S.sleep.mins || 0)) || 'end');
   setSleep(nx);
   if (nx === '0') toast('Sleep timer: off');
 }
@@ -2631,7 +2677,7 @@ $('#speedSel').addEventListener('change', (e) => setSpeed(e.target.value));
 let sleepTick = null, sleepStopping = false;
 function setSleep(v) {
   clearInterval(sleepTick); sleepTick = null;
-  S.sleep = v === 'end' ? { mode: 'end' } : (+v > 0 ? { mode: 'time', until: Date.now() + v * 60000 } : null);
+  S.sleep = v === 'end' ? { mode: 'end' } : (+v > 0 ? { mode: 'time', until: Date.now() + v * 60000, mins: +v } : null);
   player.loop = wantLoop(); preKey = ''; schedulePreload();
   $('#sleepSel').value = v === 'end' ? 'end' : String(+v || 0);
   $('#sleepSel').closest('.mini').classList.toggle('on', !!S.sleep);
@@ -3091,5 +3137,6 @@ const appReady = (async function init() {
   if (S.outputDeviceId !== 'default') await setOutput(S.outputDeviceId, false);
   if (S.cueDeviceId !== 'default') await setCueOutput(S.cueDeviceId, false);
   if (!ffmpegOk) toast('The video converter is missing — only MP4, MOV, WebM and MKV will play');
+  if (S.globalShortcuts) api.shortcutsTaken().then((taken) => setTimeout(() => warnTakenKeys(taken), ffmpegOk ? 0 : 3000)).catch(() => {});
 })();
 window.addEventListener('beforeunload', () => { rememberPosition(); saveNow(); });   // save right away when closing

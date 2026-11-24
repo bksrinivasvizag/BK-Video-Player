@@ -137,6 +137,7 @@ function makeLayer(c) {
     img.onerror = () => { L.failed = true; if (isLive()) ev('error', { code: 'image', url: L.url }); };
     el.querySelector('.picblur').style.backgroundImage = `url("${String(c.url).replace(/"/g, '%22')}")`;
     applyPicStyle(L);
+    if (/^bkpic:/i.test(c.url)) img.crossOrigin = 'anonymous';   // TIFF copy: keeps the live-picture canvas readable
     img.src = c.url;
   } else {
     el.playsInline = true; el.preload = 'auto'; el.preservesPitch = true;

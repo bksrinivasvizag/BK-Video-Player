@@ -43,6 +43,9 @@
   window.addEventListener('message', function (e) {
     const m = e.data;
     if (!m || !m.bkytCmd) return;
+    // Play always wins over an earlier "seek but stay paused" (seeking a paused video never reaches
+    // the playing state, so the flag would otherwise pause the next Play straight away)
+    if (m.bkytCmd === 'play') keepPaused = false;
     if (!ready) { if (m.bkytCmd === 'play') wantPlay = true; if (m.bkytCmd === 'pause') wantPlay = false; return; }
     switch (m.bkytCmd) {
       case 'play': player.playVideo(); break;
