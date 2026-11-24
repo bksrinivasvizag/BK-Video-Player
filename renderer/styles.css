@@ -410,7 +410,7 @@ body.resizing-col { cursor: col-resize; } body.resizing-row { cursor: row-resize
 
 /* playing indicator in the queue */
 .eq { display: inline-flex; align-items: flex-end; justify-content: center; gap: 2px; height: 12px; width: 14px; }
-/* the bars are moved a few times a second by app.js (eqTick): a running CSS animation, even a transform one,
+/* the bars are moved a few times a second by app.js (EQ_FRAMES timer): a running CSS animation, even a transform one,
    makes the whole window redraw 60 times a second (measured: about 12% GPU while a video plays) */
 .eq i { width: 3px; height: 100%; background: currentColor; border-radius: 1px; transform-origin: 50% 100%; transform: scaleY(.4); }
 .eq i:nth-child(2) { transform: scaleY(.8); } .eq i:nth-child(3) { transform: scaleY(.55); }

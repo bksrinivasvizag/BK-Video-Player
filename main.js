@@ -10,9 +10,15 @@ const { YouTube } = require('./youtube');
 const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.qt', '.webm', '.mkv', '.ogv', '.ogm', '.avi', '.divx', '.xvid', '.wmv', '.asf',
   '.flv', '.f4v', '.mpg', '.mpeg', '.mpe', '.m2v', '.vob', '.ts', '.mts', '.m2ts', '.3gp', '.3g2', '.mxf', '.dv', '.rm', '.rmvb']);
 const PIC_EXT = new Set(['.jpg', '.jpeg', '.jfif', '.png', '.webp', '.gif', '.bmp', '.avif', '.tif', '.tiff']);
-// TIFF pictures are shown from bkpic://local/?p=<path>, which answers with a PNG copy made by FFmpeg
+// TIFF pictures are shown from bkpic://local/<secret>?p=<path>, which answers with a PNG copy made by FFmpeg.
+// The secret (random, kept in the settings) means only the app's own pages can ask for a picture —
+// not the YouTube player page or anything it loads.
 protocol.registerSchemesAsPrivileged([{ scheme: 'bkpic', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
-const picUrl = (p) => PIC_COPY_EXT.has(path.extname(p).toLowerCase()) ? 'bkpic://local/?p=' + encodeURIComponent(p) : pathToFileURL(p).href;
+function picToken() {
+  if (!/^[0-9a-f]{32}$/.test(config.picToken || '')) { config.picToken = require('crypto').randomBytes(16).toString('hex'); saveConfigSoon(); }
+  return config.picToken;
+}
+const picUrl = (p) => PIC_COPY_EXT.has(path.extname(p).toLowerCase()) ? `bkpic://local/${picToken()}?p=` + encodeURIComponent(p) : pathToFileURL(p).href;
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'];
 
 const isMac = process.platform === 'darwin';
@@ -66,7 +72,8 @@ function makeTrack(p, root) {
   };
 }
 const isVideo = (p) => VIDEO_EXT.has(path.extname(p).toLowerCase());
-const isPic = (p) => PIC_EXT.has(path.extname(p).toLowerCase());
+// a TIFF needs FFmpeg to be shown: without it, it isn't offered at all
+const isPic = (p) => { const e = path.extname(p).toLowerCase(); return PIC_EXT.has(e) && (!PIC_COPY_EXT.has(e) || !!getFfmpegPath()); };
 // pictures can be switched off in Settings (files added by hand are always accepted)
 const inLibrary = (p) => isVideo(p) || (config.pictures !== false && isPic(p));
 const isMedia = (p) => isVideo(p) || isPic(p);
@@ -375,14 +382,18 @@ function setPlayOn(sel) {
 // place the video again, change it again… (the Screen 2 freeze on macOS).
 let displaysSig = '';
 const displaysSignature = () => JSON.stringify(screen.getAllDisplays().map(d => [d.id, d.bounds, d.scaleFactor, d.rotation]));
-let displaysTimer = null;
-function displaysChangedSoon(ms) {
+let displaysTimer = null, displaysForce = false;
+// force: a screen was added or removed — handle it even if the list looks the same again by now
+// (a quick unplug / replug may have moved the video window)
+function displaysChangedSoon(ms, force) {
+  if (force) displaysForce = true;
   clearTimeout(displaysTimer);                 // one timer: a burst of events gives one update
   displaysTimer = setTimeout(() => { displaysTimer = null; onDisplaysChanged(); }, ms);
 }
 function onDisplaysChanged() {
-  const sig = displaysSignature();
-  if (sig === displaysSig) return;
+  const sig = displaysSignature(), force = displaysForce;
+  displaysForce = false;
+  if (sig === displaysSig && !force) return;
   displaysSig = sig;
   const list = displays();
   // the screen we were showing on was unplugged → keep playing in a window
@@ -661,13 +672,17 @@ app.whenReady().then(async () => {
 
   media = new Media(userDir, (ev) => send('media:progress', ev));
   protocol.handle('bkpic', async (req) => {
-    let p = '';
-    try { p = new URL(req.url).searchParams.get('p') || ''; } catch {}
+    let p = '', token = '';
+    try { const u = new URL(req.url); p = u.searchParams.get('p') || ''; token = u.pathname.replace(/^\//, ''); } catch {}
+    if (token !== picToken()) return new Response('', { status: 403 });                             // not one of our own pages
     const out = p && path.isAbsolute(p) ? await media.pictureCopy(p).catch(() => null) : null;   // only TIFF files are answered
     const buf = out ? await fsp.readFile(out).catch(() => null) : null;
     if (!buf) return new Response('', { status: 404 });
-    // CORS so the video screen can draw it into the small live picture without tainting its canvas
-    return new Response(buf, { headers: { 'content-type': 'image/png', 'access-control-allow-origin': '*' } });
+    // CORS (for the app's own file:// pages only) so the video screen can draw it into the small live picture
+    const origin = req.headers.get('origin') || '';
+    const headers = { 'content-type': 'image/png' };
+    if (origin === 'null' || origin.startsWith('file://')) headers['access-control-allow-origin'] = origin;
+    return new Response(buf, { headers });
   });
   yt = new YouTube(userDir, getFfmpegPath, (ev) => send('yt:progress', ev));
   await yt.startServer(path.join(__dirname, 'renderer', 'yt.html'));
@@ -676,8 +691,8 @@ app.whenReady().then(async () => {
   createWindow();
   applyGlobalShortcuts(config.globalShortcuts !== false);
   displaysSig = displaysSignature();
-  screen.on('display-added', () => displaysChangedSoon(500));
-  screen.on('display-removed', () => displaysChangedSoon(300));
+  screen.on('display-added', () => displaysChangedSoon(500, true));
+  screen.on('display-removed', () => displaysChangedSoon(300, true));
   screen.on('display-metrics-changed', (_e, _d, changed) => {
     if (Array.isArray(changed) && changed.length && changed.every(m => m === 'workArea')) return;
     displaysChangedSoon(300);

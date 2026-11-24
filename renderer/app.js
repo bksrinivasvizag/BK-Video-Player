@@ -162,7 +162,7 @@ const player = (() => {
   const P = {
     src: '', _ct: 0, _dur: NaN, _paused: true, _vol: 1, _rate: 1, _loop: false,
     get currentTime() { return this._ct; },
-    set currentTime(t) { if (!this.src || !isFinite(t)) return; this._ct = Math.max(0, t); api.out.cmd({ cmd: 'seek', t: this._ct }); fire('timeupdate'); },
+    set currentTime(t) { if (!this.src || !isFinite(t)) return; this._ct = Math.max(0, t); api.out.cmd({ cmd: 'seek', t: this._ct }); fire('seeking'); fire('timeupdate'); },
     get duration() { return this._dur; },
     get paused() { return this._paused; },
     get volume() { return this._vol; }, set volume(v) { this._vol = v; api.out.cmd({ cmd: 'volume', v }); },
@@ -961,11 +961,12 @@ async function playIndex(i, { autoplay = true, startAt, already = false } = {}) 
   cancelFade(); sleepStopping = false; waitingNext = false;
   rememberPosition();      // the video being left (Next, double-click…) — its time is still the old one here
   posFrozen = false;
+  const replay = S.queue[S.current] === S.queue[i];   // the same item again (Stop → Play, Loop one)
   S.current = i;
   const t = S.queue[i];
   counted = false;
-  if (S.shuffle) {         // shuffle round: start a new one only once every item has played
-    if (shuffleDone.has(t) && S.queue.every(x => shuffleDone.has(x))) shuffleDone.clear();
+  if (S.shuffle) {         // shuffle round: start a new one only when moving on after every item has played
+    if (!replay && shuffleDone.has(t) && S.queue.every(x => shuffleDone.has(x))) shuffleDone.clear();
     shuffleDone.add(t);
   }
   if (S.shuffleNextT === t) S.shuffleNextT = null;
@@ -1066,12 +1067,13 @@ function nextIndex(auto) {
 }
 function next(auto = false) {
   const done = auto && S.removePlayed && S.loopMode !== 'one' ? S.queue[S.current] : null;
-  if (S.current >= 0) S.shuffleHistory.push(S.current);
   const j = nextIndex(auto);
   const nt = j >= 0 ? S.queue[j] : null;
+  if (nt && S.current >= 0) S.shuffleHistory.push(S.current);   // only when it really moves on (Prev goes back one step)
   if (done && done !== nt) dropFinished(done);
   if (!nt) {
     if (auto) { stop(); toast('End of the queue'); queueFinished(); }
+    else toast('End of the queue');
     if (done && done !== nt) { showNowPlaying(); renderQueue(); save(); }
     return;
   }
@@ -1167,6 +1169,9 @@ player.addEventListener('advanced', () => {
   finishedCurrent();
   counted = false;
   if (S.loopMode === 'one') { preKey = ''; schedulePreload(); updatePlayState(); return; }
+  // the video that ended has no place to remember, and the time now belongs to the next item:
+  // without this, playIndex would save the next item's start point as the finished video's resume place
+  posFrozen = true;
   const done = S.removePlayed ? S.queue[S.current] : null;
   const j = nextIndex(true);
   if (j >= 0) {
@@ -1235,6 +1240,7 @@ player.addEventListener('timeupdate', () => {
 });
 player.addEventListener('pause', () => { rememberPosition(); save(); });
 player.addEventListener('play', () => { posFrozen = false; });
+player.addEventListener('seeking', () => { posFrozen = false; });   // moved while stopped: Play starts from there, not the saved place
 
 function playingLead() { return player.paused ? icon('pause') : '<span class="eq"><i></i><i></i><i></i></span>'; }
 // the playing bars move about 4 times a second (see .eq in styles.css), and not at all while the window is hidden
@@ -3129,7 +3135,8 @@ const appReady = (async function init() {
     S.queue = list;
     renderQueue(); prepareAhead(S.queue);
     const cur = cfg.current >= 0 ? S.queue.findIndex(t => t.path === cfg.queue[cfg.current]) : -1;
-    if (cur >= 0) playIndex(cur, { autoplay: false, startAt: cfg.position || 0 });
+    // position 0 (e.g. it was stopped): let a long video's saved place apply instead of starting from 0:00
+    if (cur >= 0) playIndex(cur, { autoplay: false, startAt: cfg.position || undefined });
   } else renderQueue();
   initDone = true;
 

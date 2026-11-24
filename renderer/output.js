@@ -189,6 +189,8 @@ function kill(L, delay, fadeSound) {
 }
 // put a ready layer on screen (the old one stays underneath until the new one is visible)
 function show(L, play) {
+  if (L.holdPaused) play = false;      // Pause (or ✕ on the window) was pressed while it was still loading
+  L.holdPaused = false;
   const old = cur;
   // Fade: the new picture fades in over the old one and the sound crossfades; Cut: instant switch
   const fade = settings.transition === 'fade' && !!old && old !== L && !old.dead && !cover.classList.contains('on');
@@ -323,15 +325,17 @@ out.onCmd((c) => {
     case 'preload': preload(c); break;
     case 'seamless': seamless = !!c.on; if (!seamless && pre) { kill(pre); pre = null; } break;
     case 'play':
+      if (pending) pending.holdPaused = false;
       if (!cur) return;
       if (cur.kind === 'image') { imgPlay(cur); break; }
       if (cur.kind === 'youtube') { if (cur.stopped) { ytCmd(cur, 'seek', { t: cur.startAt || 0 }); cur.stopped = false; } ytVol(cur, vol); ytCmd(cur, 'play'); hideCover(); break; }
       if (cur.stopped || cur.el.ended) { cur.el.currentTime = cur.startAt > 0 ? cur.startAt : 0; cur.stopped = false; }
       cur.el.play().catch(() => {});
       break;
-    case 'pause': if (!cur) return; if (cur.kind === 'image') imgPause(cur); else if (cur.kind === 'youtube') ytCmd(cur, 'pause'); else cur.el.pause(); break;
+    case 'pause': if (pending) pending.holdPaused = true; if (!cur) return; if (cur.kind === 'image') imgPause(cur); else if (cur.kind === 'youtube') ytCmd(cur, 'pause'); else cur.el.pause(); break;
     case 'seek':
       if (!cur || !isFinite(c.t)) return;
+      cur.stopped = false;          // a place chosen after Stop: Play carries on from it instead of the start
       if (cur.kind === 'image') { cur.elapsed = clamp(c.t, 0, cur.dur > 0 ? cur.dur : c.t); timeEv(true); }
       else if (cur.kind === 'youtube') { cur.yt.t = c.t; ytCmd(cur, 'seek', { t: c.t, keepPaused: !cur.playing }); timeEv(true); }
       else cur.el.currentTime = clamp(c.t, 0, cur.el.duration || c.t);
