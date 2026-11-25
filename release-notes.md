@@ -1,7 +1,14 @@
-## What's new in 1.2.3
+## What's new in 1.2.4
 
-- **New: automatic updates.** On Windows (installed copy), new versions download by themselves and are installed when you close the app, or at once with *Update to …* in the top bar. On a Mac and with the portable .exe, the app tells you when a new version is out and opens the download page. You can switch this off in Settings → Updates.
-- Downloads now come from this public page, so anyone can get them
+- Fixed: with *Remove played* on, a video that can't play (a damaged file, or a YouTube video whose owner doesn't allow playing outside YouTube) is now skipped but stays in the queue, so you can still right-click it and choose *Download instead*. Before, it was removed as if it had been played.
+- Fixed: with *Remove played* on, a video that ends while the sleep timer is fading out now leaves the queue like any other finished video
+
+If you have 1.2.3 installed on Windows, this update comes by itself.
+
+### New in 1.2.3
+
+- **Automatic updates.** On Windows (installed copy), new versions download by themselves and are installed when you close the app, or at once with *Update to …* in the top bar. On a Mac and with the portable .exe, the app tells you when a new version is out and opens the download page. You can switch this off in Settings → Updates.
+- Downloads come from this public page, so anyone can get them
 
 ### Also new since 1.2.0
 

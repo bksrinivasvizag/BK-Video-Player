@@ -948,7 +948,7 @@ function startLoad(t, url, start, autoplay) {
 function skipAfterError(token) {
   errorRun++;
   if (errorRun >= S.queue.length) { toast("Couldn't play anything in the queue"); errorRun = 0; return; }
-  setTimeout(() => { if (token === playToken) next(true); }, 900);
+  setTimeout(() => { if (token === playToken) next(true, true); }, 900);   // it didn't play: "Remove played" keeps it
 }
 // where a long video was left last time (0 = start from the beginning / its own start point)
 function resumeAt(t) {
@@ -1065,8 +1065,8 @@ function nextIndex(auto) {
   if (S.loopMode === 'all' || !auto) return S.loopMode === 'all' ? 0 : -1;
   return -1;
 }
-function next(auto = false) {
-  const done = auto && S.removePlayed && S.loopMode !== 'one' ? S.queue[S.current] : null;
+function next(auto = false, failed = false) {
+  const done = auto && !failed && S.removePlayed && S.loopMode !== 'one' ? S.queue[S.current] : null;
   const j = nextIndex(auto);
   const nt = j >= 0 ? S.queue[j] : null;
   if (nt && S.current >= 0) S.shuffleHistory.push(S.current);   // only when it really moves on (Prev goes back one step)
@@ -1099,7 +1099,11 @@ player.addEventListener('ended', () => {
     if (S.removePlayed && S.queue[S.current]) { dropFinished(S.queue[S.current]); showNowPlaying(); renderQueue(); save(); }
     return;
   }
-  if (sleepStopping) { sleepStopping = false; stop(); return; }
+  if (sleepStopping) {                      // the sleep timer's fade-out ran into the end of the video
+    sleepStopping = false; stop();
+    if (S.removePlayed && S.queue[S.current]) { dropFinished(S.queue[S.current]); showNowPlaying(); renderQueue(); save(); }
+    return;
+  }
   if (S.loopMode === 'one') { playIndex(S.current); return; }    // loop one without Seamless and the native loop is off (e.g. a picture)
   if (!S.autoAdvance) {                     // "Stop after": play the current video and stop
     waitingNext = true;
