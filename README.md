@@ -17,6 +17,7 @@ playlists, themes, settings, installer and GitHub build.
 - **On GitHub (easiest, from GitHub Desktop):** commit and push, then on github.com open
   **Actions → Build BK Video Player → Run workflow**. Or push a tag like `v1.0.0` to make a Release.
   You get the Windows installer + portable .exe, and a Mac .dmg for Apple Silicon (M1 and newer).
+  A tag puts them straight on the Release page; files from **Run workflow** can be downloaded for 1 day.
 - Windows (on a PC): `npm run dist:win` → installer and portable .exe in `dist/`.
 - macOS (on a Mac): `npm run dist:mac` → .dmg in `dist/`.
 

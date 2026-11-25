@@ -1,6 +1,8 @@
 # Builds the Windows .exe and the Mac .dmg files on GitHub's computers.
-# - Push a tag like v1.0.0  -> builds everything and attaches it to a GitHub Release
-# - Actions tab -> "Build BK Video Player" -> "Run workflow" -> builds everything as downloadable artifacts
+# - Push a tag like v1.0.0  -> builds everything and attaches it straight to a GitHub Release
+#   (Release files don't use the account's small Actions storage, which all private repositories share)
+# - Actions tab -> "Build BK Video Player" -> "Run workflow" -> builds everything as downloadable artifacts,
+#   kept for 1 day so they don't fill that shared storage
 # The Mac app is built for Apple Silicon Macs (M1 and newer) only — Intel Macs are no longer built
 # (the video converter inside, FFmpeg, is a different program for each kind of Mac).
 name: Build BK Video Player
@@ -14,7 +16,16 @@ permissions:
   contents: write
 
 jobs:
+  # tag builds: make the Release page first, so each build below can attach its files to it directly
+  release-page:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: softprops/action-gh-release@v2
+
   build:
+    needs: release-page
+    if: ${{ !failure() && !cancelled() }}   # also runs when release-page was skipped (a manual run)
     strategy:
       fail-fast: false
       matrix:
@@ -45,24 +56,22 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false   # no code-signing certificate
 
-      - uses: actions/upload-artifact@v4
+      - name: Attach to the Release (tag builds)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.exe
+            dist/*.dmg
+          fail_on_unmatched_files: true
+
+      - name: Keep for download (manual runs, 1 day)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
         with:
           name: bk-video-player-${{ matrix.name }}
           path: |
             dist/*.exe
             dist/*.dmg
           if-no-files-found: error
-
-  release:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: artifacts/*
+          retention-days: 1
