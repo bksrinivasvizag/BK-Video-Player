@@ -443,6 +443,11 @@ body.resizing-col { cursor: col-resize; } body.resizing-row { cursor: row-resize
 .status-pill.lock i { width: 12px; height: 12px; }
 .status-pill[hidden] { display: none; }
 .theme-studio .status-pill { border-radius: 2px; font-family: var(--mono); letter-spacing: .04em; text-transform: uppercase; font-size: 10px; }
+/* new version: a small button in the top bar ("Update to 1.2.4" / "1.2.4 available") */
+.update-pill { flex: none; padding: 3px 10px; border-radius: 999px; background: var(--accent); color: var(--play-fg); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.theme-studio .update-pill { border-radius: 2px; color: #111; }
+.update-pill[hidden] { display: none; }
+.update-status { color: var(--muted); margin-right: 6px; }
 
 /* thumbnails in the lists */
 .thumb { width: 64px; height: 36px; border-radius: 4px; flex: none; position: relative; overflow: hidden;

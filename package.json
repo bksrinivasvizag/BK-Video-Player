@@ -1,7 +1,7 @@
 {
   "name": "bk-video-player",
   "productName": "BK Video Player",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "BK Video Player for Windows and macOS: video and picture library, queue with preview, plays on a window or full screen on Screen 1 / Screen 2, seamless loop, every video format, YouTube stream or download",
   "main": "main.js",
   "scripts": {
@@ -11,6 +11,7 @@
     "dist": "electron-builder"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "ffmpeg-static": "^5.2.0"
   },
   "devDependencies": {
@@ -24,12 +25,21 @@
       "main.js",
       "media.js",
       "youtube.js",
+      "updater.js",
       "preload.js",
       "output-preload.js",
       "renderer/**/*"
     ],
     "asarUnpack": [
       "node_modules/ffmpeg-static/**"
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "bksrinivasvizag",
+        "repo": "BK-Video-Player-Releases",
+        "releaseType": "release"
+      }
     ],
     "win": {
       "target": [
@@ -49,10 +59,11 @@
       "createStartMenuShortcut": true,
       "shortcutName": "BK Video Player",
       "runAfterFinish": true,
-      "include": "build/installer.nsh"
+      "include": "build/installer.nsh",
+      "artifactName": "BK-Video-Player-Setup-${version}.${ext}"
     },
     "portable": {
-      "artifactName": "${productName}-${version}-portable.${ext}"
+      "artifactName": "BK-Video-Player-Portable-${version}.${ext}"
     },
     "mac": {
       "target": [
@@ -65,7 +76,7 @@
       "buildResources": "build"
     },
     "dmg": {
-      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
+      "artifactName": "BK-Video-Player-${version}-${arch}.${ext}"
     }
   }
 }

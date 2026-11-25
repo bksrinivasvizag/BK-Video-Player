@@ -18,11 +18,18 @@
   Var apStartMenu
   Var apStartup
 
-  ; defaults (also used for silent installs)
+  ; defaults (also used for silent installs, which is how an automatic update runs)
   !macro customInit
     StrCpy $apDesktop ${BST_CHECKED}
     StrCpy $apStartMenu ${BST_CHECKED}
-    StrCpy $apStartup ${BST_UNCHECKED}
+    ; "start with Windows" stays as it is now: an update installs silently, and the old version's
+    ; uninstaller (customUnInstall) removes the entry, so without this every update would switch it off
+    ReadRegStr $0 HKCU "${AP_RUN_KEY}" "${AP_RUN_NAME}"
+    ${If} $0 != ""
+      StrCpy $apStartup ${BST_CHECKED}
+    ${Else}
+      StrCpy $apStartup ${BST_UNCHECKED}
+    ${EndIf}
   !macroend
 
   ; show the options page after the "choose folder" page

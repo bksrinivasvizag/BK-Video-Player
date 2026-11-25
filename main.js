@@ -6,6 +6,7 @@ const fsp = fs.promises;
 const { pathToFileURL } = require('url');
 const { Media, PIC_COPY_EXT, getFfmpegPath } = require('./media');
 const { YouTube } = require('./youtube');
+const updater = require('./updater');
 
 const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.qt', '.webm', '.mkv', '.ogv', '.ogm', '.avi', '.divx', '.xvid', '.wmv', '.asf',
   '.flv', '.f4v', '.mpg', '.mpeg', '.mpe', '.m2v', '.vob', '.ts', '.mts', '.m2ts', '.3gp', '.3g2', '.mxf', '.dv', '.rm', '.rmvb']);
@@ -477,6 +478,13 @@ const LOGIN_OPTS = process.platform === 'win32' ? { name: 'BK Video Player' } : 
 ipcMain.handle('login:get', () => app.getLoginItemSettings(LOGIN_OPTS).openAtLogin);
 ipcMain.handle('login:set', (_e, on) => { app.setLoginItemSettings({ ...LOGIN_OPTS, openAtLogin: !!on }); return true; });
 
+// new versions (updater.js): automatic checks can be switched off in Settings
+const updateInfo = () => ({ ...updater.info(), on: config.autoUpdate !== false });
+ipcMain.handle('update:get', () => updateInfo());
+ipcMain.handle('update:set', (_e, on) => { config.autoUpdate = !!on; saveConfigSoon(); updater.schedule(!!on); return updateInfo(); });
+ipcMain.handle('update:check', async () => { await updater.check(); return updateInfo(); });
+ipcMain.handle('update:install', () => updater.install(() => { quitting = true; }));
+
 // watch library folders so new / removed videos show up without a manual rescan
 const watchers = new Map();
 const watchTimers = new Map();
@@ -690,6 +698,7 @@ app.whenReady().then(async () => {
   setTimeout(() => { if (yt.installed) yt.update().catch(() => {}); }, 60000);
   createWindow();
   applyGlobalShortcuts(config.globalShortcuts !== false);
+  updater.start(() => send('update:state', updateInfo()), config.autoUpdate !== false);
   displaysSig = displaysSignature();
   screen.on('display-added', () => displaysChangedSoon(500, true));
   screen.on('display-removed', () => displaysChangedSoon(300, true));

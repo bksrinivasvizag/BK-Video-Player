@@ -63,6 +63,13 @@ contextBridge.exposeInMainWorld('api', {
     update: () => ipcRenderer.invoke('yt:update'),
     onProgress: (cb) => ipcRenderer.on('yt:progress', (_e, ev) => cb(ev)),
   },
+  update: {
+    get: () => ipcRenderer.invoke('update:get'),
+    set: (on) => ipcRenderer.invoke('update:set', on),
+    check: () => ipcRenderer.invoke('update:check'),
+    install: () => ipcRenderer.invoke('update:install'),
+    onState: (cb) => ipcRenderer.on('update:state', (_e, s) => cb(s)),
+  },
   onCommand: (cb) => ipcRenderer.on('command', (_e, cmd) => cb(cmd)),
   onOpenFiles: (cb) => ipcRenderer.on('open-files', (_e, tracks) => cb(tracks)),
 });

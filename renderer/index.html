@@ -32,6 +32,7 @@
         <option value="serene-dark">Serene Dark</option>
       </select>
     </label>
+    <button id="updateBtn" class="update-pill" hidden></button>
     <button id="settingsBtn" class="icon-btn" title="Settings"><i data-icon="gear"></i></button>
   </header>
 
@@ -415,6 +416,12 @@
         <label class="set-row check"><input type="checkbox" id="resumeLong" checked> Remember where I stopped in long videos (10 min or more)</label>
         <label class="set-row check"><input type="checkbox" id="startLogin"> <span id="startLoginLabel">Open BK Video Player when I log in</span></label>
         <label class="set-row check"><input type="checkbox" id="globalKeys"> Global shortcuts (work while the app is in the background)</label>
+
+        <h4>Updates</h4>
+        <label class="set-row check"><input type="checkbox" id="autoUpdate" checked> Check for new versions automatically</label>
+        <div class="set-row inline"><span>Version&nbsp;<b id="appVersion"></b>&nbsp;<span id="updateStatus" class="update-status"></span></span>
+          <button id="updateCheckBtn" class="link-btn">Check now</button><button id="updateGoBtn" class="link-btn" hidden></button></div>
+        <div class="set-row"><span class="sub" id="updateNote"></span></div>
 
         <h4>Keyboard shortcuts</h4>
         <table class="keys" id="keysTable"></table>

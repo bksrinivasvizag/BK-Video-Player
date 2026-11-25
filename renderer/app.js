@@ -2303,6 +2303,62 @@ function warnTakenKeys(taken) {
   toast(`Another app is already using ${names.join(', ')} — ${names.length > 1 ? 'these global shortcuts' : 'this global shortcut'} won't work in BK Video Player`, 8000);
 }
 if (isMac) document.querySelectorAll('.mod').forEach(m => m.textContent = '⌘');
+
+// ================= NEW VERSIONS (updater.js) =================
+// Windows installed copy: downloaded in the background → "Update to X" in the top bar restarts and installs
+// (or it installs when the app closes). Portable copy and Mac: "X available" opens the download page.
+let upd = null;
+function updText(s) {
+  switch (s.status) {
+    case 'checking': return 'checking…';
+    case 'none': return '— the newest version';
+    case 'downloading': return `— downloading ${s.version}${s.percent ? ` (${s.percent}%)` : ''}…`;
+    case 'ready': return `— ${s.version} is downloaded; it installs when you close the app`;
+    case 'available': return `— ${s.version} is available`;
+    case 'error': return `— could not check (${s.error})`;
+    default: return '';
+  }
+}
+function showUpdate(s) {
+  if (!s) return;
+  const prev = upd; upd = s;
+  $('#appVersion').textContent = s.current;
+  $('#updateStatus').textContent = updText(s);
+  const offer = s.status === 'ready' || s.status === 'available';
+  $('#updateGoBtn').hidden = !offer;
+  $('#updateGoBtn').textContent = s.status === 'ready' ? 'Restart and update' : 'Download';
+  const pill = $('#updateBtn');
+  pill.hidden = !offer;
+  pill.textContent = s.status === 'ready' ? `Update to ${s.version}` : `${s.version} available`;
+  pill.title = s.status === 'ready'
+    ? `BK Video Player ${s.version} is downloaded. Click to restart and update now, or it installs when you close the app.`
+    : `BK Video Player ${s.version} is out. Click to open the download page.`;
+  if (offer && (!prev || prev.status !== s.status || prev.version !== s.version))
+    toast(s.status === 'ready' ? `BK Video Player ${s.version} is ready: it installs when you close the app` : `BK Video Player ${s.version} is available`, 6000);
+}
+function updateGo() {
+  if (!upd) return;
+  // never restart in the middle of a show without asking
+  if (upd.status === 'ready' && !confirm(`Restart BK Video Player and update to ${upd.version}?\n\nThe video stops for a moment. Your queue, library, playlists and settings are kept.`)) return;
+  api.update.install();
+}
+(async () => {
+  let s = null;
+  try { s = await api.update.get(); } catch {}
+  if (!s) return;
+  $('#autoUpdate').checked = s.on;
+  $('#updateNote').textContent = !s.supported ? 'Available in the installed app.'
+    : s.mode === 'install' ? 'New versions download in the background and are installed when you close the app (or click “Restart and update”).'
+    : isMac ? 'The app tells you when a new version is out and opens its download page (macOS lets only apps with a paid Apple signature update themselves).'
+    : 'This portable copy can’t update itself: the app tells you when a new version is out and opens its download page.';
+  $('#autoUpdate').disabled = $('#updateCheckBtn').disabled = !s.supported;
+  showUpdate(s);
+  api.update.onState(showUpdate);
+  $('#autoUpdate').addEventListener('change', async (e) => showUpdate(await api.update.set(e.target.checked)));
+  $('#updateCheckBtn').onclick = async () => showUpdate(await api.update.check());
+  $('#updateGoBtn').onclick = updateGo;
+  $('#updateBtn').onclick = updateGo;
+})();
 // video screen
 function pushOutSettings() {
   api.out.settings({ between: S.between, logo: S.logo, fit: S.fit, mouseMode: S.mouseMode, keepOnTop: S.keepOnTop, transition: S.transition, fadeDur: S.fadeDur,

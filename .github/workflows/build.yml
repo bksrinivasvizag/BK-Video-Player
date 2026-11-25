@@ -1,31 +1,95 @@
-# Builds the Windows .exe and the Mac .dmg files on GitHub's computers.
-# - Push a tag like v1.0.0  -> builds everything and attaches it straight to a GitHub Release
-#   (Release files don't use the account's small Actions storage, which all private repositories share)
-# - Actions tab -> "Build BK Video Player" -> "Run workflow" -> builds everything as downloadable artifacts,
-#   kept for 1 day so they don't fill that shared storage
-# The Mac app is built for Apple Silicon Macs (M1 and newer) only — Intel Macs are no longer built
-# (the video converter inside, FFmpeg, is a different program for each kind of Mac).
+# Builds BK Video Player for Windows and macOS on GitHub's computers and publishes the files on the
+# Releases page of the PUBLIC repository bksrinivasvizag/BK-Video-Player-Releases (the code stays private).
+#
+#   Push a tag like v1.2.3   (or: Actions tab → "Build BK Video Player" → Run workflow, with "Publish" ticked)
+#   → BK-Video-Player-Releases gets "BK Video Player <version>" with direct downloads:
+#       BK-Video-Player-Setup-<version>.exe      Windows installer (+ latest.yml and .blockmap: automatic updates)
+#       BK-Video-Player-Portable-<version>.exe   Windows, runs without installing
+#       BK-Video-Player-<version>-arm64.dmg      Mac with Apple chip (M1 and newer; no Intel Mac build)
+#   The installed apps look there for new versions (updater.js, build.publish in package.json).
+#   The release text is release-notes.md ("What's new") followed by how to download.
+#
+# Needs the secret RELEASES_TOKEN (Settings → Secrets and variables → Actions): a fine-grained token
+# with "Contents: Read and write" on BK-Video-Player-Releases only.
+# Files on a Releases page don't count against the account's small Actions storage (build "artifacts" do),
+# which all private repositories share. A run that doesn't publish keeps its files as artifacts for 1 day.
 name: Build BK Video Player
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'Publish on the public Releases page'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
-jobs:
-  # tag builds: make the Release page first, so each build below can attach its files to it directly
-  release-page:
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: softprops/action-gh-release@v2
+env:
+  DOWNLOADS_REPO: bksrinivasvizag/BK-Video-Player-Releases
 
+jobs:
+  # 1. make the release first, so each build below can add its files to it
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the token for the public downloads repository
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          if [ -z "$RELEASES_TOKEN" ]; then
+            echo "::error::Missing secret RELEASES_TOKEN: a fine-grained token with 'Contents: Read and write' on $DOWNLOADS_REPO (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+
+      - name: Read version
+        id: v
+        run: |
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Release text (release-notes.md + how to download)
+        env:
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          {
+            if [ -f release-notes.md ]; then cat release-notes.md; echo; fi
+            echo "## Download"
+            echo
+            echo "| Computer | File |"
+            echo "|---|---|"
+            echo "| **Windows** (install, updates itself) | \`BK-Video-Player-Setup-$V.exe\` |"
+            echo "| **Windows** (portable, no install) | \`BK-Video-Player-Portable-$V.exe\` |"
+            echo "| **Mac with Apple chip** (M1 and newer) | \`BK-Video-Player-$V-arm64.dmg\` |"
+            echo
+            echo "**Windows:** close BK Video Player, run the Setup file. If \"Windows protected your PC\" appears, click *More info → Run anyway*. Your library and settings are kept. From then on, new versions download by themselves and are installed when you close the app."
+            echo
+            echo "**Mac:** open the .dmg and drag BK Video Player to Applications. The first time, if macOS says the app is damaged or can't be opened, run in Terminal: \`xattr -cr \"/Applications/BK Video Player.app\"\`. The app tells you when a new version is out."
+            echo
+            echo "(\`latest.yml\` and the \`.blockmap\` file are for the automatic updates; you don't need to download them.)"
+          } > "$RUNNER_TEMP/release-body.md"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ env.DOWNLOADS_REPO }}
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: ${{ steps.v.outputs.tag }}
+          name: BK Video Player ${{ steps.v.outputs.version }}
+          make_latest: true
+          body_path: ${{ runner.temp }}/release-body.md
+
+  # 2. build on Windows and on a Mac with Apple chip, then add the files to the release
   build:
-    needs: release-page
-    if: ${{ !failure() && !cancelled() }}   # also runs when release-page was skipped (a manual run)
+    needs: release
+    if: ${{ !cancelled() && needs.release.result != 'failure' }}   # also runs when release was skipped (not publishing)
     strategy:
       fail-fast: false
       matrix:
@@ -34,7 +98,10 @@ jobs:
             args: --win --x64
             arch: x64
             name: windows
-            files: dist/*.exe        # installer + portable
+            files: |
+              dist/*.exe
+              dist/*.exe.blockmap
+              dist/latest.yml
           - os: macos-latest
             args: --mac --arm64
             arch: arm64
@@ -58,18 +125,21 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false   # no code-signing certificate
 
-      - name: Attach to the Release (tag builds)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Add the files to the release
+        if: needs.release.result == 'success'
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ matrix.files }}   # only this build's own files (a pattern with no match fails the step)
+          repository: ${{ env.DOWNLOADS_REPO }}
+          token: ${{ secrets.RELEASES_TOKEN }}
+          tag_name: ${{ needs.release.outputs.tag }}
           fail_on_unmatched_files: true
+          files: ${{ matrix.files }}
 
-      - name: Keep for download (manual runs, 1 day)
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+      - name: Keep the files for 1 day (run not published)
+        if: needs.release.result != 'success'
         uses: actions/upload-artifact@v4
         with:
           name: bk-video-player-${{ matrix.name }}
           path: ${{ matrix.files }}
-          if-no-files-found: error
           retention-days: 1
+          if-no-files-found: error
