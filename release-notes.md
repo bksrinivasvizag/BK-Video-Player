@@ -1,9 +1,13 @@
-## What's new in 1.2.4
+## What's new in 1.2.5
+
+- *Remove played* now also works for pictures in the Studio layout. There a picture stays on the screen until you press TAKE or Next, so it leaves the queue when you move on from it with TAKE, Next or Play now. *Prev* keeps it, and in the other layouts pictures work as before: they leave when their time is up.
+
+If you have 1.2.3 or newer installed on Windows, this update comes by itself.
+
+### New in 1.2.4
 
 - Fixed: with *Remove played* on, a video that can't play (a damaged file, or a YouTube video whose owner doesn't allow playing outside YouTube) is now skipped but stays in the queue, so you can still right-click it and choose *Download instead*. Before, it was removed as if it had been played.
 - Fixed: with *Remove played* on, a video that ends while the sleep timer is fading out now leaves the queue like any other finished video
-
-If you have 1.2.3 installed on Windows, this update comes by itself.
 
 ### New in 1.2.3
 

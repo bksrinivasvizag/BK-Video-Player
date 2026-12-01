@@ -47,7 +47,9 @@ playlists, themes, settings, installer and GitHub build.
 - **Stop after** (player controls, K): plays the current video and stops — press Play (or TAKE) for the next one.
   Same as AUTO off in the Studio layout.
 - **Remove played** (player controls, J): each video leaves the queue as soon as it has finished playing — the
-  queue only ever shows what is still to come. (Not with Loop one; skipping a video with Next keeps it.)
+  queue only ever shows what is still to come. (Not with Loop one; skipping a video with Next keeps it; a video that
+  can't play stays.) In Studio, where pictures stay on the screen until Next / TAKE, a picture leaves the queue when
+  you move on from it with TAKE, Next or Play now (Prev keeps it).
 - **Clear at end** (player controls, Shift + K): clears the queue list when the last video has finished.
 - **Bottom row:** **Sound output** and **Play on: Window / Screen 1 / Screen 2** (more screens appear by themselves).
   - **Window:** a normal window you can move and resize; double-click it for full screen. In full screen (or

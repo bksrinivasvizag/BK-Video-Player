@@ -956,14 +956,18 @@ function resumeAt(t) {
   const r = S.resume[t.path] || 0, d = durations.get(t.path) || 0;
   return r > 5 && (!d || (d >= LONG_TRACK && r < d - 15)) ? r : 0;
 }
-async function playIndex(i, { autoplay = true, startAt, already = false } = {}) {
+async function playIndex(i, { autoplay = true, startAt, already = false, back = false } = {}) {
   if (!Number.isInteger(i) || i < 0 || i >= S.queue.length || !S.queue[i]) return;
   cancelFade(); sleepStopping = false; waitingNext = false;
   rememberPosition();      // the video being left (Next, double-click…) — its time is still the old one here
   posFrozen = false;
   const replay = S.queue[S.current] === S.queue[i];   // the same item again (Stop → Play, Loop one)
-  S.current = i;
   const t = S.queue[i];
+  // Studio + "Remove played": a picture stays on the screen until TAKE / Next, so moving on from it
+  // (TAKE, Next, Play now, double-click; not Prev) is when it has "played" — it leaves the queue
+  const shownPic = !replay && !back ? shownStudioPicture() : null;
+  if (shownPic) { dropFinished(shownPic); i = S.queue.indexOf(t); }
+  S.current = i;
   counted = false;
   if (S.shuffle) {         // shuffle round: start a new one only when moving on after every item has played
     if (!replay && shuffleDone.has(t) && S.queue.every(x => shuffleDone.has(x))) shuffleDone.clear();
@@ -1085,7 +1089,7 @@ function prev() {
   if (S.shuffle && S.shuffleHistory.length) j = S.shuffleHistory.pop();
   else j = S.current - 1;
   if (j < 0) j = S.loopMode === 'all' ? S.queue.length - 1 : 0;
-  playIndex(j);
+  playIndex(j, { back: true });
 }
 let waitingNext = false;   // "Stop after" finished an item: Play starts the next one
 function finishedCurrent() {
@@ -1134,6 +1138,11 @@ function dropFinished(t) {
   if (i === S.current) S.current = -1; else if (i < S.current) S.current--;
   if (S.selected === i) S.selected = -1; else if (S.selected > i) S.selected--;
   S.shuffleHistory = [];
+}
+// the picture on the screen in Studio, if "Remove played" should take it out when the show moves on from it
+function shownStudioPicture() {
+  const p = S.queue[S.current];
+  return S.removePlayed && studioMode() && p && isPic(p) && player.src && !pendingPlay ? p : null;
 }
 function setRemovePlayed(on, notify) {
   S.removePlayed = !!on;
