@@ -1,5 +1,7 @@
 # BK Video Player (Windows + macOS)
 
+**Download:** the Windows installer, the portable .exe and the Mac .dmg (Apple Silicon, M1 and newer) are on the [Releases page](https://github.com/bksrinivasvizag/BK-Video-Player-Releases/releases/latest). This repository holds the source code, under the MIT license.
+
 Built the same way as the Audio Player: an Electron app with the same folders, search, queue,
 playlists, themes, settings, installer and GitHub build.
 
@@ -18,7 +20,7 @@ playlists, themes, settings, installer and GitHub build.
   commit and push, then push a tag like `v1.2.3`. GitHub builds the Windows installer + portable .exe and a
   Mac .dmg for Apple Silicon (M1 and newer) and publishes them on the **public** downloads page
   [BK-Video-Player-Releases](https://github.com/bksrinivasvizag/BK-Video-Player-Releases/releases)
-  (the code stays private). Installed copies find new versions there and update themselves (`updater.js`).
+  (the code here is open source, MIT license). Installed copies find new versions there and update themselves (`updater.js`).
   Needs the repository secret `RELEASES_TOKEN` (see `.github/workflows/build.yml`).
   **Actions → Build BK Video Player → Run workflow** makes a test build (kept 1 day) unless "Publish" is ticked.
 - Windows (on a PC): `npm run dist:win` → installer and portable .exe in `dist/`.
