@@ -1,6 +1,14 @@
 # BK Video Player (Windows + macOS)
 
-**Download:** the Windows installer, the portable .exe and the Mac .dmg (Apple Silicon, M1 and newer) are on the [Releases page](https://github.com/bksrinivasvizag/BK-Video-Player-Releases/releases/latest). This repository holds the source code, under the MIT license.
+## Download BK Video Player 1.2.5
+
+| Computer | Download |
+|---|---|
+| **Windows** (installer, updates itself) | [BK-Video-Player-Setup-1.2.5.exe](https://github.com/bksrinivasvizag/BK-Video-Player/releases/download/v1.2.5/BK-Video-Player-Setup-1.2.5.exe) |
+| **Windows** (portable, no install) | [BK-Video-Player-Portable-1.2.5.exe](https://github.com/bksrinivasvizag/BK-Video-Player/releases/download/v1.2.5/BK-Video-Player-Portable-1.2.5.exe) |
+| **Mac with Apple chip** (M1 and newer) | [BK-Video-Player-1.2.5-arm64.dmg](https://github.com/bksrinivasvizag/BK-Video-Player/releases/download/v1.2.5/BK-Video-Player-1.2.5-arm64.dmg) |
+
+The newest version is always on the [Releases page](https://github.com/bksrinivasvizag/BK-Video-Player-Releases/releases/latest). This repository holds the source code, under the MIT license.
 
 Built the same way as the Audio Player: an Electron app with the same folders, search, queue,
 playlists, themes, settings, installer and GitHub build.
