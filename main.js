@@ -5,7 +5,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const { pathToFileURL } = require('url');
 const { Media, PIC_COPY_EXT, getFfmpegPath } = require('./media');
-const { YouTube } = require('./youtube');
+const { YouTube, liveLinkOf, LIVE_PAGE_RE } = require('./youtube');
 const updater = require('./updater');
 
 const VIDEO_EXT = new Set(['.mp4', '.m4v', '.mov', '.qt', '.webm', '.mkv', '.ogv', '.ogm', '.avi', '.divx', '.xvid', '.wmv', '.asf',
@@ -72,6 +72,14 @@ function makeTrack(p, root) {
     kind: isPic(p) ? 'image' : 'video',
   };
 }
+// a YouTube live channel (its live page, …/channel/UC…/live or …/@name/live) as a list item (a playlist entry):
+// the window turns it into what the channel streams live when it is played (liveCh: the channel's live page)
+function channelLabel(url) { const m = /youtube\.com\/(?:channel\/|c\/|user\/)?([^/?#]+)\/live/i.exec(String(url || '')); return m ? decodeURIComponent(m[1]) : 'YouTube live'; }
+function channelTrack(url, name) {
+  const link = liveLinkOf(url);
+  return { path: link, url: link, liveCh: link, name: name || channelLabel(link), ext: 'LIVE', root: 'YouTube', rootName: 'YouTube', rel: 'live channel', kind: 'channel' };
+}
+const isLivePage = (p) => LIVE_PAGE_RE.test(String(p || ''));
 const isVideo = (p) => VIDEO_EXT.has(path.extname(p).toLowerCase());
 // a TIFF needs FFmpeg to be shown: without it, it isn't offered at all
 const isPic = (p) => { const e = path.extname(p).toLowerCase(); return PIC_EXT.has(e) && (!PIC_COPY_EXT.has(e) || !!getFfmpegPath()); };
@@ -450,6 +458,7 @@ ipcMain.handle('library:scan', async (_e, root) => {
 ipcMain.handle('tracks:fromPaths', async (_e, paths) => {
   const out = [];
   for (const p of paths || []) {
+    if (isLivePage(p)) { out.push(channelTrack(p)); continue; }     // a YouTube live channel
     try { if ((await fsp.stat(p)).isFile() && isMedia(p)) out.push(makeTrack(p)); } catch {}
   }
   return out;
@@ -523,15 +532,17 @@ ipcMain.handle('playlists:list', async () => {
   }
   return list.sort((a, b) => b.saved - a.saved);
 });
-ipcMain.handle('playlists:save', async (_e, name, paths, starts, durs, fits) => {
+ipcMain.handle('playlists:save', async (_e, name, paths, starts, durs, fits, names) => {
   await fsp.mkdir(playlistDir, { recursive: true });
-  await fsp.writeFile(path.join(playlistDir, safeName(name) + '.json'), JSON.stringify({ name, saved: Date.now(), paths, starts, durs, fits }, null, 2));
+  await fsp.writeFile(path.join(playlistDir, safeName(name) + '.json'), JSON.stringify({ name, saved: Date.now(), paths, starts, durs, fits, names: names || {} }, null, 2));
   return true;
 });
 ipcMain.handle('playlists:load', async (_e, name) => {
   const d = JSON.parse(await fsp.readFile(path.join(playlistDir, safeName(name) + '.json'), 'utf8'));
   const out = [];
+  const names = d.names || {};
   for (const [k, p] of (d.paths || []).entries()) {
+    if (isLivePage(p)) { out.push(channelTrack(p, names[p])); continue; }      // a YouTube live channel
     try {
       await fsp.access(p);
       const t = makeTrack(p);
@@ -569,6 +580,7 @@ ipcMain.handle('m3u:import', async () => {
   const lines = (await fsp.readFile(file, 'utf8')).split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#'));
   const out = [];
   for (let l of lines) {
+    if (isLivePage(l)) { out.push(channelTrack(l)); continue; }     // a YouTube live channel
     if (l.startsWith('file://')) { try { l = require('url').fileURLToPath(l); } catch { continue; } }
     const p = path.isAbsolute(l) ? l : path.resolve(base, l);
     try { await fsp.access(p); if (isMedia(p)) out.push(makeTrack(p)); } catch {}
@@ -587,6 +599,8 @@ ipcMain.handle('media:clearCache', (_e, keepUrls) => media.clearCache(Array.isAr
 const ytDefaultDir = () => path.join(app.getPath('videos'), 'BK Video Player', 'YouTube');
 ipcMain.handle('yt:base', () => (yt ? yt.base : ''));
 ipcMain.handle('yt:resolve', (_e, link) => yt.resolve(link));
+// a channel's live page: what it streams live now ({ link, id, title, channel, live, upcoming } or { error })
+ipcMain.handle('yt:liveNow', async (_e, url) => { try { return await yt.liveNow(url); } catch (e) { return { error: String(e && e.message || e) }; } });
 ipcMain.handle('yt:download', (_e, link, opts) => yt.download(link, { dir: (opts && opts.dir) || ytDefaultDir(), quality: opts && opts.quality }));
 ipcMain.handle('yt:cancel', (_e, job) => yt.cancel(job));
 ipcMain.handle('yt:defaultDir', () => ytDefaultDir());
@@ -649,6 +663,22 @@ ipcMain.on('outwin:ctl', (_e, action) => {
   if (action === 'exitFullscreen') exitOutFull();
 });
 
+// ---------- pages stay put ----------
+// No window's page can be replaced by another one: a link or file dropped on a window, or a link in
+// the YouTube player, would otherwise load in its place (and a website would get the app's bridge).
+// No page opens windows of its own either; the control window allows Settings (createWindow).
+app.on('web-contents-created', (_e, wc) => {
+  wc.on('will-navigate', (e) => e.preventDefault());
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+});
+
+// Permissions: the app's own pages may list and switch sound cards; nothing else is granted
+// (no camera, microphone, location, notifications or opening other apps — not for YouTube either).
+const OWN_PAGE_OK = new Set(['media', 'speaker-selection', 'clipboard-sanitized-write']);
+const ANY_PAGE_OK = new Set(['fullscreen', 'mediaKeySystem']);   // YouTube's player may need protected media
+const isOwnPage = (u) => /^file:/i.test(String(u || ''));
+const permissionOk = (permission, url) => ANY_PAGE_OK.has(permission) || (OWN_PAGE_OK.has(permission) && isOwnPage(url));
+
 // ---------- only one copy of the app; extra launches hand their files to it ----------
 let pendingOpen = [];
 const videoArgs = (argv) => argv.filter(a => a && !a.startsWith('-') && isMedia(a) && fs.existsSync(a));
@@ -675,8 +705,9 @@ app.whenReady().then(async () => {
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
 
   // allow the pages to see sound output device names and switch sound cards
-  session.defaultSession.setPermissionCheckHandler(() => true);
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, cb) => cb(true));
+  session.defaultSession.setPermissionCheckHandler((wc, permission, origin) => permissionOk(permission, origin || (wc && wc.getURL())));
+  session.defaultSession.setPermissionRequestHandler((wc, permission, cb, details) =>
+    cb(permissionOk(permission, (details && details.requestingUrl) || (wc && wc.getURL()))));
 
   media = new Media(userDir, (ev) => send('media:progress', ev));
   protocol.handle('bkpic', async (req) => {

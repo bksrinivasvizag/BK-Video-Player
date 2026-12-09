@@ -64,6 +64,8 @@ const ICONS = {
   clearEnd: '<path d="M3 6h13M3 11h10M3 16h6"/><path d="M14.5 14.5l6 6M20.5 14.5l-6 6"/>',
   infinity: '<path d="M12 12c-2-2.7-3.6-4-5.5-4a4 4 0 0 0 0 8c1.9 0 3.5-1.3 5.5-4zm0 0c2 2.7 3.6 4 5.5 4a4 4 0 0 0 0-8c-1.9 0-3.5 1.3-5.5 4z"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   reveal: '<path d="M14 3h7v7"/><path d="M10 14 21 3"/><path d="M21 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5"/>',
 };
 const svg = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
@@ -90,9 +92,23 @@ const isPic = (t) => !!t && t.kind === 'image';
 const isYT = (t) => !!t && t.kind === 'youtube';     // streamed from YouTube
 const isDL = (t) => !!t && t.kind === 'ytdl';        // a YouTube download that is still running
 const ytIdOf = (t) => String(t.path || '').replace(/^youtube:/, '');
-const isFile = (t) => !!t && !isYT(t) && !isDL(t);
+// a YouTube live channel in a list (the library's "YouTube live", a playlist): kept by the channel's live page, it
+// becomes what the channel streams live now when it is played or added to the queue (as in BK Audio Player)
+const isChannel = (t) => !!(t && t.liveCh);
+const isFile = (t) => !!t && !isYT(t) && !isDL(t) && !isChannel(t);
 const nounFor = (list) => list.length && list.every(isPic) ? ['picture', 'pictures'] : list.some(isPic) ? ['item', 'items'] : ['video', 'videos'];
-const ytTrack = (m) => ({ path: 'youtube:' + m.id, url: 'youtube:' + m.id, name: m.title || 'YouTube video', ext: 'YOUTUBE', root: 'YouTube', rootName: 'YouTube', rel: m.author || '', kind: 'youtube', startAt: m.start || 0 });
+// m.live: a live broadcast (no length, no start point, no resume); m.ch: the channel's live page it came from —
+// when the broadcast ends, the channel's next one (if it is live then) takes its place
+const ytTrack = (m) => ({ path: 'youtube:' + m.id, url: 'youtube:' + m.id, name: m.title || 'YouTube video', ext: m.live ? 'LIVE' : 'YOUTUBE', root: 'YouTube', rootName: 'YouTube', rel: m.author || '', kind: 'youtube', startAt: m.live ? 0 : m.start || 0, ...(m.live ? { live: true } : {}), ...(m.ch ? { ch: m.ch } : {}) });
+// a channel's live page (…/channel/UC…/live, …/@name/live) — the same in main.js / youtube.js
+const LIVE_PAGE_RE = /^https?:\/\/(?:www\.|m\.)?youtube\.com\/((?:@[\w.-]+|channel\/[\w-]+|c\/[\w.-]+|user\/[\w.-]+))\/live\/?(?:[?#].*)?$/i;
+function liveLinkOf(text) {
+  let t = String(text || '').trim();
+  if (t && !/^https?:/i.test(t)) t = 'https://' + t;
+  const m = LIVE_PAGE_RE.exec(t);
+  return m ? `https://www.youtube.com/${m[1]}/live` : '';
+}
+function channelLabel(url) { const m = /youtube\.com\/(?:channel\/|c\/|user\/)?([^/?#]+)\/live/i.exec(String(url || '')); return m ? decodeURIComponent(m[1]) : 'YouTube live'; }
 const plural = (n, list) => { const w = nounFor(list); return `${n} ${n === 1 ? w[0] : w[1]}`; };
 const sameUrl = (a, b) => { try { return decodeURI(a || '') === decodeURI(b || ''); } catch { return a === b; } };
 
@@ -138,6 +154,7 @@ const S = {
   logoFit: 'contain', logoBg: 'black',     // the picture shown after a video ends
   // YouTube
   ytDir: '', ytQuality: '1080', ytLibrary: true, ytMeta: {}, ytMode: 'stream', ytWhere: 'end',
+  ytChannels: [],       // YouTube live channels (Settings › YouTube): [{ url: the channel's live page, name }]
 };
 const durations = new Map();  // path -> seconds (videos)
 const info = new Map();       // path -> details from FFmpeg (thumbnail, size, codecs…)
@@ -152,7 +169,9 @@ let ffmpegOk = true;
 // pictures stay on screen for a set time; in Studio (theme or layout) they stay until you press Next
 const studioMode = () => S.theme === 'studio' || S.ui === 'broadcast';
 const imgDur = (t) => studioMode() ? 0 : (t && t.imgDur !== undefined && t.imgDur !== null ? t.imgDur : S.imageSecs);
-const durOf = (t) => isPic(t) ? imgDur(t) : (durations.get(t.path) || 0);
+const durOf = (t) => isPic(t) ? imgDur(t) : t.live || isChannel(t) ? 0 : (durations.get(t.path) || 0);   // (a live stream has no length)
+// a live stream is on the screen: its times are shown as LIVE (YouTube reports how long the broadcast has run)
+const playingLive = () => { const t = S.queue[S.current]; return !!(t && t.live && player.src); };
 
 // ================= THE PLAYER (the video plays in the video screen window) =================
 // Works like an <audio>/<video> element, but every command goes to the video screen window.
@@ -211,7 +230,8 @@ function saveNow() {
     queueDurs: savedQueue().map(t => (t.imgDur === undefined ? null : t.imgDur)),
     queueFits: savedQueue().map(t => t.imgFit || ''),
     current: savedQueue().indexOf(S.queue[S.current]), position: player.currentTime || 0,
-    ytDir: S.ytDir, ytQuality: S.ytQuality, ytLibrary: S.ytLibrary, ytMeta: S.ytMeta, ytMode: S.ytMode, ytWhere: S.ytWhere,
+    ytDir: S.ytDir, ytQuality: S.ytQuality, ytLibrary: S.ytLibrary, ytMeta: S.ytMeta, ytMode: S.ytMode, ytWhere: S.ytWhere, ytChannels: S.ytChannels,
+    queueLive: savedQueue().map(t => (isYT(t) && t.live ? (t.ch || 1) : 0)),     // live broadcasts (and the channel each came from)
     loopMode: S.loopMode, shuffle: S.shuffle, seamless: S.seamless, ui: S.ui, autoAdvance: S.autoAdvance, clearEnd: S.clearEnd, removePlayed: S.removePlayed, pgmMode: S.pgmMode, volume: S.volume, muted: S.muted, theme: S.theme,
     outputDeviceId: S.outputDeviceId, fadeLen: S.fadeLen, expanded: [...S.expanded],
     favs: S.favs, recent: S.recent, counts: S.counts, resume: S.resume, resumeLong: S.resumeLong, speed: S.speed, timeMode: S.timeMode, show: S.show, uiZoom: S.uiZoom, settingsBounds: S.settingsBounds,
@@ -369,6 +389,7 @@ function renderFolders() {
     isShown('fav') && collRow('fav', 'heartFill', 'Favourites', S.favs.length),
     isShown('recent') && collRow('recent', 'clock', 'Recently played', S.recent.length),
     isShown('most') && collRow('most', 'chart', 'Most played', Object.keys(S.counts).length),
+    isShown('live') && collRow('live', 'youtube', 'YouTube live', (S.ytChannels || []).length),
   ].filter(Boolean);
   const colls = parts.length ? parts.join('') + `<div class="coll-sep"></div>` : '';
   if (!S.folders.length) {
@@ -426,6 +447,7 @@ function ensureInfo(t, urgent = false) {
   if (!t || info.has(t.path) || asked.has(t.path)) return;
   if (isYT(t)) { info.set(t.path, { thumb: `https://i.ytimg.com/vi/${ytIdOf(t)}/mqdefault.jpg` }); return; }
   if (isDL(t)) return;
+  if (isChannel(t)) { info.set(t.path, {}); return; }     // a live channel: nothing to read until it plays
   asked.add(t.path);
   api.media.info(t.path, urgent).then((inf) => {
     inf = inf || {};
@@ -436,8 +458,10 @@ function ensureInfo(t, urgent = false) {
 }
 // loading="lazy": thumbnails of rows scrolled out of sight are not loaded or kept in memory
 const thumbImg = (t) => { const inf = info.get(t.path); return inf && inf.thumb ? `<img src="${esc(inf.thumb)}" alt="" decoding="async" loading="lazy">` : ''; };
-const thumbHtml = (t) => `<span class="thumb ${isPic(t) ? 'pic' : ''} ${isYT(t) || isDL(t) ? 'ytt' : ''}">${thumbImg(t)}${isYT(t) ? '<span class="yt-badge">▶</span>' : ''}</span>`;
-const durText = (t) => isDL(t) ? '' : isPic(t) ? (imgDur(t) ? fmtTime(imgDur(t)) : '∞') : (durations.get(t.path) ? fmtTime(durations.get(t.path)) : '');
+const thumbHtml = (t) => isChannel(t) ? `<span class="thumb ytt" title="YouTube live channel — plays what the channel streams live now"></span>`
+  : `<span class="thumb ${isPic(t) ? 'pic' : ''} ${isYT(t) || isDL(t) ? 'ytt' : ''}">${thumbImg(t)}${isYT(t) ? '<span class="yt-badge">▶</span>' : ''}</span>`;
+const LIVE_TAG = '<span class="live-tag">LIVE</span>';
+const durText = (t) => isChannel(t) || t.live ? '' : isDL(t) ? '' : isPic(t) ? (imgDur(t) ? fmtTime(imgDur(t)) : '∞') : (durations.get(t.path) ? fmtTime(durations.get(t.path)) : '');
 const metaText = (t) => {
   const inf = info.get(t.path) || {};
   if (isDL(t)) return 'Downloading from YouTube…';
@@ -555,7 +579,7 @@ function renderResults() {
   const total = all.length;
   const scopeF = S.scope && S.folders.find(f => f.path === S.scope.root);
   const scopeName = scopeF ? [folderName(scopeF.path), ...S.scope.key.split('/').filter(Boolean)].join(' › ') : '';
-  const collName = { fav: 'Favourites', recent: 'Recently played', most: 'Most played' }[S.scope?.coll];
+  const collName = { fav: 'Favourites', recent: 'Recently played', most: 'Most played', live: 'YouTube live' }[S.scope?.coll];
   const word = S.kindFilter === 'image' ? 'Pictures' : S.kindFilter === 'video' ? 'Videos' : (S.pictures ? 'Videos & pictures' : 'Videos');
   $('#resultsTitle').innerHTML = (collName ? `${collName} (${results.length})` : q ? `Results (${results.length})` : `${word} (${results.length})`) +
     (scopeF ? `<span class="scope-chip" id="scopeChip" title="Show all folders">in ${esc(scopeName)} ✕</span>` : '') +
@@ -567,7 +591,7 @@ function renderResults() {
   resIO.disconnect();
   el.classList.remove('grid');
   if (collName && !results.length) {
-    el.innerHTML = `<div class="empty">${q ? `Nothing matches <b>${esc(q)}</b>.` : { fav: 'No favourites yet.<br>Right-click a video or press ♡ on the player to add one.', recent: 'Nothing played yet.', most: 'Nothing played yet.' }[S.scope.coll]}</div>`; return;
+    el.innerHTML = `<div class="empty">${q ? `Nothing matches <b>${esc(q)}</b>.` : { fav: 'No favourites yet.<br>Right-click a video or press ♡ on the player to add one.', recent: 'Nothing played yet.', most: 'Nothing played yet.', live: 'No live channels yet.<br>Add them in Settings › YouTube (the channel’s …/live page).' }[S.scope.coll]}</div>`; return;
   }
   if (!S.folders.length && !collName) { el.innerHTML = `<div class="empty">Add a video folder to see your videos here.</div>`; return; }
   if (!results.length) { el.innerHTML = `<div class="empty">${q ? `Nothing matches <b>${esc(q)}</b>.` : 'No videos in the selected folders.'}</div>`; return; }
@@ -717,6 +741,7 @@ function removeEntries(list) {
   for (const t of list) if (isDL(t) && t.dl && !['done', 'failed'].includes(t.dl.state)) api.youtube.cancel(t.job);
   if (gone.has(S.shuffleNextT)) S.shuffleNextT = null;
   if (pvPinned && gone.has(pvPinned)) pvPinned = null;
+  if (curT && gone.has(curT) && player.src) freezePosition();   // while S.current still points at it
   S.queue = S.queue.filter(t => !gone.has(t));
   if (curT && gone.has(curT)) clearCurrentPlayback();
   else S.current = curT ? S.queue.indexOf(curT) : -1;
@@ -740,7 +765,7 @@ function resultsSelAction(a) {
   if (!list.length) return;
   if (a === 'add') addToQueue(list);
   if (a === 'next') { addToQueue(list, nextSlot(), true); toast(`${plural(list.length, list)} will play next`); }
-  if (a === 'play') { const added = addToQueue(list, nextSlot(), true); playIndex(S.queue.indexOf(added[0])); }
+  if (a === 'play') addToQueue(list, nextSlot(), true, (added) => { if (added[0]) playIndex(S.queue.indexOf(added[0])); });
 }
 $('#qSelBar').addEventListener('click', (e) => { const b = e.target.closest('[data-sa]'); if (b) queueSelAction(b.dataset.sa); });
 $('#rSelBar').addEventListener('click', (e) => { const b = e.target.closest('[data-sa]'); if (b) resultsSelAction(b.dataset.sa); });
@@ -764,29 +789,48 @@ function prepareAhead(list) {
     if (S.prepareAhead && isFile(t) && !isPic(t) && !playable.has(t.path)) prepareTrack(t, {});
   }
 }
-function addToQueue(tracks, at, quiet) {
+// then(list): called with the new entries once they are in the queue — at once, or after live channels were looked up
+function addToQueue(tracks, at, quiet, then) {
   if (!tracks.length) return [];
+  // live channels become what they stream live now (asked from YouTube first; the ones not live are left out)
+  if (tracks.some(isChannel)) {
+    const posT = at !== undefined ? S.queue[at] : null;      // insert before the same entry even if the queue changes meanwhile
+    resolveChannels(tracks).then(({ list: l }) => {
+      if (!l.length) return;
+      const k = posT ? S.queue.indexOf(posT) : -1;
+      const added = addToQueue(l, at === undefined ? undefined : k >= 0 ? k : Math.min(at, S.queue.length), quiet);
+      if (then) then(added);
+    });
+    return [];
+  }
   const list = tracks.map(entry);
   const pos = at === undefined ? S.queue.length : at;
   S.queue.splice(pos, 0, ...list);
-  if (S.current >= pos && S.current !== -1 && at !== undefined) S.current += list.length;
+  if (at !== undefined) {
+    if (S.current >= pos && S.current !== -1) S.current += list.length;
+    if (S.selected >= pos) S.selected += list.length;     // the highlight stays on the same entry
+    if (list.length && pos < S.queue.length - list.length) S.shuffleHistory = [];   // its positions moved
+  }
   renderQueue(); prepareAhead(list); save();
   if (!quiet) toast(list.length === 1 ? `Added “${list[0].name}”` : `Added ${plural(list.length, list)} to the queue`);
+  if (then) then(list);
   return list;
 }
 function playNow(t) {
   const at = S.current >= 0 ? S.current + 1 : S.queue.length;
-  const [e] = addToQueue([t], at, true);
-  playIndex(S.queue.indexOf(e));
+  addToQueue([t], at, true, ([e]) => { if (e) playIndex(S.queue.indexOf(e)); });
 }
 function removeFromQueue(i) {
   if (i < 0 || i >= S.queue.length) return;
+  if (i === S.current && player.src) freezePosition();   // while S.current still points at it
   const [gone] = S.queue.splice(i, 1);
   if (gone === S.shuffleNextT) S.shuffleNextT = null;
   if (isDL(gone) && gone.dl && !['done', 'failed'].includes(gone.dl.state)) api.youtube.cancel(gone.job);
   if (i === S.current) clearCurrentPlayback();
   else if (i < S.current) S.current--;
+  if (i < S.selected) S.selected--;                       // the highlight stays on the same entry
   if (S.selected >= S.queue.length) S.selected = S.queue.length - 1;
+  S.shuffleHistory = [];                                  // its positions moved
   renderQueue(); save();
 }
 function qChips(t, i) {
@@ -797,7 +841,8 @@ function qChips(t, i) {
       : `Downloading${d.count > 1 ? ` ${d.index || 1} of ${d.count}` : ''} ${Math.round(d.progress || 0)}%`;
     return `<span class="qchip ${d.state === 'failed' ? 'fail' : 'prep'}" title="${esc(d.error || 'Saving this YouTube video, then it plays like any file')}">${txt}</span>`;
   }
-  if (isYT(t)) h += `<span class="qchip yt" title="Plays from YouTube (needs internet)">YouTube</span>`;
+  if (isYT(t) && t.live) h += `<span class="qchip live" title="${t.ch ? `A live stream of “${esc(channelName(t.ch))}” — when it ends, the channel’s next live stream plays if it has started` : 'A YouTube live stream (needs internet)'}">LIVE</span>`;
+  else if (isYT(t)) h += `<span class="qchip yt" title="Plays from YouTube (needs internet)">YouTube</span>`;
   const r = playable.get(t.path);
   if (r && (r.state === 'converting' || r.state === 'queued')) h += `<span class="qchip prep" title="Converting this file so it can play">${r.state === 'converting' ? `Preparing ${r.progress || 0}%` : 'Waiting to prepare'}</span>`;
   else if (r && r.state === 'failed') h += `<span class="qchip fail" title="${esc(r.error || '')}">Can't play</span>`;
@@ -952,7 +997,7 @@ function skipAfterError(token) {
 }
 // where a long video was left last time (0 = start from the beginning / its own start point)
 function resumeAt(t) {
-  if (!t || isPic(t) || t.startAt || !S.resumeLong) return 0;
+  if (!t || isPic(t) || t.live || t.startAt || !S.resumeLong) return 0;
   const r = S.resume[t.path] || 0, d = durations.get(t.path) || 0;
   return r > 5 && (!d || (d >= LONG_TRACK && r < d - 15)) ? r : 0;
 }
@@ -1014,7 +1059,7 @@ function togglePlay() {
   }
   if (S.current < 0) {
     if (S.queue.length) playIndex(S.selected >= 0 ? S.selected : 0);
-    else if (results.length) { const [e] = addToQueue(results.slice(0, 1), undefined, true); playIndex(S.queue.indexOf(e)); }
+    else if (results.length) addToQueue(results.slice(0, 1), undefined, true, ([e]) => { if (e) playIndex(S.queue.indexOf(e)); });
     return;
   }
   if (pendingPlay) { toast('Still preparing this video — it will start by itself'); return; }
@@ -1035,8 +1080,7 @@ function stop(silent) {
   cancelFade();
   pgCovered = true;
   if (player.src) {
-    rememberPosition();    // save the place first: after Stop the time reads 0, which would erase it
-    posFrozen = true;
+    freezePosition();      // save the place first: after Stop the time reads 0, which would erase it
     player.stop();
   }
   if (!silent) renderQueue();
@@ -1064,6 +1108,7 @@ function upNext() {
 }
 function nextIndex(auto) {
   const n = S.queue.length; if (!n) return -1;
+  if (S.current < 0) return upNext();     // nothing current: the item the preview shows (the selected one, or the first)
   if (S.shuffle && n > 1) return upNext();
   if (S.current + 1 < n) return S.current + 1;
   if (S.loopMode === 'all' || !auto) return S.loopMode === 'all' ? 0 : -1;
@@ -1096,7 +1141,12 @@ function finishedCurrent() {
   const t = S.queue[S.current];
   if (t && S.resume[t.path] !== undefined) { delete S.resume[t.path]; save(); }
 }
+// a live broadcast from a channel that ends: the channel's next broadcast plays if it is live already
 player.addEventListener('ended', () => {
+  const t = S.queue[S.current];
+  if (isYT(t) && t.ch && S.loopMode !== 'one') followLive(t, onEnded); else onEnded();
+});
+function onEnded() {
   finishedCurrent();
   if (S.sleep?.mode === 'end') {
     stop(); setSleep('0'); toast('Sleep timer: stopped at the end of the video');
@@ -1127,7 +1177,7 @@ player.addEventListener('ended', () => {
     return;
   }
   next(true);
-});
+}
 // "Remove played": take an item that has finished out of the queue without touching what is on the screen
 function dropFinished(t) {
   const i = S.queue.indexOf(t); if (i < 0) return;
@@ -1206,10 +1256,14 @@ player.addEventListener('error', async () => {
   if (S.current < 0 || !player.src || !t) return;
   if (isYT(t)) {
     const c = player.lastError && player.lastError.yt;
-    toast(c === 101 || c === 150 || c === 152 || c === 153 ? `The owner of “${t.name}” doesn't allow it to play outside YouTube — right-click it and choose “Download instead”`
-      : c === 100 ? `“${t.name}” was removed or is private` : !navigator.onLine ? 'No internet — YouTube videos need internet to stream'
-      : `Couldn't play “${t.name}” from YouTube`);
-    skipAfterError(playToken);
+    const failed = () => {
+      toast(c === 101 || c === 150 || c === 152 || c === 153 ? `The owner of “${t.name}” doesn't allow it to play outside YouTube — right-click it and choose “Download instead”`
+        : c === 100 ? (t.live ? `The live stream “${t.name}” has ended` : `“${t.name}” was removed or is private`) : !navigator.onLine ? 'No internet — YouTube videos need internet to stream'
+        : `Couldn't play “${t.name}” from YouTube`);
+      skipAfterError(playToken);
+    };
+    // a broadcast from a channel that stopped working (ended, made private): the channel's new one, if it is live
+    if (t.ch) followLive(t, failed); else failed();
     return;
   }
   const r = playable.get(t.path);
@@ -1235,10 +1289,13 @@ player.addEventListener('loadedmetadata', () => {
 });
 let lastSave = 0;
 let counted = false;
+// save the place of the video that is playing and keep it until something plays again
+// (call it before the queue changes or the player stops: afterwards the time no longer belongs to that video)
+function freezePosition() { rememberPosition(); posFrozen = true; }
 function rememberPosition() {
   if (posFrozen) return;
   const t = S.queue[S.current];
-  if (!t || isPic(t) || !S.resumeLong || !(player.duration >= LONG_TRACK)) return;
+  if (!t || isPic(t) || t.live || !S.resumeLong || !(player.duration >= LONG_TRACK)) return;   // (a live stream has no place to come back to)
   const c = player.currentTime;
   if (c > 5 && c < player.duration - 15) {
     delete S.resume[t.path]; S.resume[t.path] = Math.floor(c);   // re-insert = most recent
@@ -1283,7 +1340,7 @@ function updateQueueTitle() {
   const total = S.queue.reduce((n, t) => n + durOf(t), 0);
   let txt = `${name} · ${plural(S.queue.length, S.queue)}${total ? ' · ' + fmtTime(total) : ''}`;
   let tip = '';
-  if (S.current >= 0 && !S.shuffle && isFinite(player.duration) && player.src) {
+  if (S.current >= 0 && !S.shuffle && isFinite(player.duration) && player.src && !playingLive()) {
     let left = Math.max(0, player.duration - player.currentTime);
     for (let i = S.current + 1; i < S.queue.length; i++) left += durOf(S.queue[i]);
     txt += ` · ${fmtTime(left)} left`;
@@ -1302,6 +1359,12 @@ function rightTime(d, c) {
 let lastQueueTitle = 0;
 function updateTime() {
   const d = player.duration, c = player.currentTime;
+  if (playingLive()) {
+    $('#curTime').innerHTML = LIVE_TAG; $('#durTime').textContent = '';
+    seek.value = 1000; seek.style.setProperty('--p', '100%');
+    if (Date.now() - lastQueueTitle > 1000) { lastQueueTitle = Date.now(); updateQueueTitle(); }
+    return;
+  }
   if (!seeking) { $('#curTime').textContent = leftTime(d, c); $('#durTime').textContent = rightTime(d, c); }
   if (Date.now() - lastQueueTitle > 1000) { lastQueueTitle = Date.now(); updateQueueTitle(); }
   if (!seeking) { const p = d ? c / d * 1000 : 0; seek.value = p; seek.style.setProperty('--p', p / 10 + '%'); }
@@ -1421,7 +1484,7 @@ function fadeOut(seconds = S.fadeLen) {
   const start = player.volume, steps = Math.max(1, seconds * 20); let k = 0;
   fadeTimer = setInterval(() => {
     k++; player.volume = Math.max(0, start * (1 - k / steps));
-    if (k >= steps) { clearInterval(fadeTimer); fadeTimer = null; fading = false; sleepStopping = false; player.stop(); applyVolume(); }
+    if (k >= steps) { clearInterval(fadeTimer); fadeTimer = null; fading = false; sleepStopping = false; freezePosition(); player.stop(); applyVolume(); }
   }, 50);
 }
 $('#fadeBtn').onclick = () => fadeOut();
@@ -1765,6 +1828,7 @@ function previewQueue(i) {
   if (isShown('preview')) $('#pvPane').scrollIntoView?.({ block: 'nearest' });
 }
 function previewLibrary(t) {
+  if (isChannel(t)) { channelNow(t.liveCh).then(r => { if (r) previewLibrary(r); }); return; }   // what the channel streams now
   pvPinned = { ...t, _lib: true, startAt: 0 };
   updatePreview();
 }
@@ -1921,13 +1985,18 @@ async function savePlaylist() {
   const name = $('#plName').value.trim();
   if (!name) return toast('Type a name for the playlist');
   if (!S.queue.length) return toast('The queue is empty');
-  await api.playlists.save(name, S.queue.map(t => t.path), S.queue.map(t => t.startAt || 0),
-    S.queue.map(t => (t.imgDur === undefined ? null : t.imgDur)), S.queue.map(t => t.imgFit || ''));   // a picture's own "Show for" and "Size"
+  // a live broadcast from a channel is kept as the channel's live page: next time it plays what the channel streams then
+  const names = {};
+  for (const t of S.queue) if (t.ch) names[t.ch] = channelName(t.ch);
+  await api.playlists.save(name, S.queue.map(t => t.ch || t.path), S.queue.map(t => (t.ch ? 0 : t.startAt || 0)),
+    S.queue.map(t => (t.imgDur === undefined ? null : t.imgDur)), S.queue.map(t => t.imgFit || ''), names);   // a picture's own "Show for" and "Size"
   $('#plName').value = ''; renderPlaylists(); toast(`Saved playlist “${name}”`);
 }
 $('#plSaveBtn').onclick = savePlaylist;
 $('#plName').addEventListener('keydown', (e) => { if (e.key === 'Enter') savePlaylist(); });
 function loadTracks(tracks, replace, missing, label) {
+  // live channels in a playlist: what each streams live now (the ones not live now count as missing)
+  if (tracks.some(isChannel)) { resolveChannels(tracks).then(({ list, missed }) => loadTracks(list, replace, (missing || 0) + missed, label)); return; }
   if (replace) { stop(true); player.clear(); S.queue = []; S.current = -1; S.selected = -1; S.shuffleNextT = null; pvPinned = null; showNowPlaying(); }
   S.queue.push(...tracks);
   renderQueue(); prepareAhead(tracks); save();
@@ -1948,7 +2017,7 @@ $('#m3uImportBtn').onclick = async () => {
 };
 $('#m3uExportBtn').onclick = async () => {
   if (!S.queue.length) return toast('The queue is empty');
-  if (await api.playlists.exportM3U(S.queue.map(t => t.path), $('#plName').value.trim() || 'Queue')) toast('Playlist exported');
+  if (await api.playlists.exportM3U(S.queue.map(t => t.ch || t.path),$('#plName').value.trim() || 'Queue')) toast('Playlist exported');
 };
 
 // ================= LAYOUT: A Standard · B Studio (Preview + Program) · C Simple =================
@@ -2054,11 +2123,12 @@ function pgSync(force) {
   pgFrame.classList.toggle('black', S.black);
   pgFrame.classList.toggle('covered', !!url && pgCovered && S.between !== 'hold');
   const d = player.duration, c = player.currentTime;
-  $('#pgmBar').style.width = (isFinite(d) && d ? Math.min(100, c / d * 100) : 0) + '%';
-  $('#pgmTc').textContent = url ? (isFinite(d) ? `${fmtTime(c)} / ${fmtTime(d)}` : fmtTime(c)) : '';
+  const lv = playingLive();
+  $('#pgmBar').style.width = (lv ? 100 : isFinite(d) && d ? Math.min(100, c / d * 100) : 0) + '%';
+  $('#pgmTc').textContent = url ? (lv ? 'LIVE' : isFinite(d) ? `${fmtTime(c)} / ${fmtTime(d)}` : fmtTime(c)) : '';
   $('#pgmTag').textContent = 'PROGRAM' + (outStatus.mode === 'screen' ? ` · SCREEN ${outStatus.n}` : ' · WINDOW');
   $('#pgmCapName').textContent = t ? t.name : 'Nothing playing';
-  $('#pgmCapLeft').textContent = url ? (isFinite(d) ? '−' + fmtTime(Math.max(0, d - c)) : (img ? '∞' : '')) : '';
+  $('#pgmCapLeft').textContent = url ? (lv ? 'LIVE' : isFinite(d) ? '−' + fmtTime(Math.max(0, d - c)) : (img ? '∞' : '')) : '';
   // preview caption (Studio layout)
   const pt = pvT;
   $('#pvCapName').textContent = pt ? pt.name : '';
@@ -2077,6 +2147,8 @@ const ytDirNow = async () => S.ytDir || await api.youtube.defaultDir();
 // ---- the list in the "Add from YouTube" dialog ----
 const ytList = [];          // { k, link, id, state: loading | ok | error, items, playlist, error, mode }
 let ytKey = 0;
+let ytOpenGen = 0;          // counts the times the dialog was opened (an Add still reading links stops if it was closed)
+let ytAdding = false;       // an Add is running: a second Add (button or Ctrl+Enter) does nothing
 const ytIdFromLink = (u) => (String(u).match(/(?:youtu\.be\/|[?&]v=|\/(?:shorts|live|embed|v)\/)([A-Za-z0-9_-]{11})/) || [])[1] || '';
 async function openYT(prefill) {
   $('#ytQuality2').value = S.ytQuality;
@@ -2084,6 +2156,7 @@ async function openYT(prefill) {
   $('#ytWhere').textContent = `Downloads are saved to: ${await ytDirNow()}`;
   if (prefill) ytAddLinks(prefill);
   renderYtList();
+  ytOpenGen++;
   openModal('#ytModal');
   setTimeout(() => $('#ytInput').focus(), 50);
 }
@@ -2097,6 +2170,7 @@ function ytAddLinks(text) {
     row.p = api.youtube.resolve(link).then((r) => {
       if (r.error) { row.state = 'error'; row.error = r.error; }
       else { row.state = 'ok'; row.items = r.items || []; row.playlist = r.playlist || ''; if (!row.id && row.items[0]) row.thumbId = row.items[0].id; }
+      if (row.items.some(x => x.live)) { row.live = true; row.mode = 'stream'; }    // a live stream (a channel's live page) can only be streamed
     }).catch(() => { row.state = 'error'; row.error = 'Could not read this link'; }).finally(renderYtList);
     ytList.push(row); added++;
   }
@@ -2115,11 +2189,11 @@ function renderYtList() {
       const thumbId = r.id || r.thumbId;
       const title = r.state === 'ok' ? (r.playlist ? r.playlist : (r.items[0] && r.items[0].title) || r.link) : r.link.replace(/^https?:\/\/(www\.)?/, '');
       const sub = r.state === 'loading' ? 'Reading the link…' : r.state === 'error' ? r.error
-        : r.playlist ? `Playlist · ${r.items.length} video${r.items.length === 1 ? '' : 's'}` : ((r.items[0] && r.items[0].author) || 'YouTube video');
+        : r.playlist ? `Playlist · ${r.items.length} video${r.items.length === 1 ? '' : 's'}` : r.live ? `Live now${r.items[0] && r.items[0].author ? ' · ' + r.items[0].author : ''}` : ((r.items[0] && r.items[0].author) || 'YouTube video');
       return `<div class="yt-row ${r.state}" data-k="${r.k}" title="${esc(r.link)}">
         <span class="thumb ytt">${thumbId ? `<img src="https://i.ytimg.com/vi/${esc(thumbId)}/mqdefault.jpg" alt="">` : ''}${r.playlist ? '<span class="tdur">☰ ' + r.items.length + '</span>' : ''}</span>
         <div class="t"><div>${esc(title)}</div><div class="sub">${esc(sub)}</div></div>
-        ${r.state === 'error' ? '' : `<span class="seg yt-seg">${[['stream', 'Stream'], ['download', 'Download'], ['audio', 'Audio only']].map(([m, l]) => `<button data-m="${m}" class="${r.mode === m ? 'on' : ''}">${l}</button>`).join('')}</span>`}
+        ${r.state === 'error' ? '' : r.live ? `<span class="live-tag" title="A live stream: it is streamed">LIVE</span>` : `<span class="seg yt-seg">${[['stream', 'Stream'], ['download', 'Download'], ['audio', 'Audio only']].map(([m, l]) => `<button data-m="${m}" class="${r.mode === m ? 'on' : ''}">${l}</button>`).join('')}</span>`}
         <button class="icon-btn small" data-act="rm" title="Remove from the list">${icon('x')}</button>
       </div>`;
     }).join('');
@@ -2133,16 +2207,23 @@ function renderYtList() {
       (ok.length ? ' · ' + [`${nSt} stream`, `${nDl} download`, nAu && `${nAu} audio only`].filter(Boolean).join(', ') : '');
   $('#ytSetAll').querySelectorAll('button').forEach(b => b.classList.toggle('on', ok.length > 0 && ok.every(r => r.mode === b.dataset.m)));
   const go = $('#ytGoBtn');
-  go.disabled = !ok.length;
+  go.disabled = !ok.length || ytAdding;
+  if (ytAdding) { go.textContent = 'Reading links…'; return; }
   const qv = ok.filter(r => r.mode !== 'audio').reduce((n, r) => n + ytVideosIn(r), 0), av = vids - qv;
   const vs = (n) => `${n} video${n === 1 ? '' : 's'}`;
   go.textContent = !ok.length ? 'Add to queue' : !av ? `Add ${vs(qv)} to the queue` : !qv ? `Save the sound of ${vs(av)}` : `Add ${qv} to the queue · save sound of ${av}`;
 }
 async function ytAddAll() {
+  if (ytAdding) return;
   if (!ytList.some(r => r.state !== 'error')) { toast('Add a YouTube link first'); return; }
-  const go = $('#ytGoBtn');
-  if (ytList.some(r => r.state === 'loading')) { go.textContent = 'Reading links…'; go.disabled = true; await Promise.all(ytList.map(r => r.p)); }
-  const rows = ytList.filter(r => r.state === 'ok');
+  const batch = ytList.slice();     // links added while these are being read stay in the list for next time
+  if (batch.some(r => r.state === 'loading')) {
+    const gen = ytOpenGen;
+    ytAdding = true; renderYtList();
+    try { await Promise.all(batch.map(r => r.p)); } finally { ytAdding = false; renderYtList(); }
+    if (gen !== ytOpenGen || $('#ytModal').hidden) return;     // Cancel (or the dialog was closed): keep the list, add nothing
+  }
+  const rows = batch.filter(r => r.state === 'ok' && ytList.includes(r));   // not the ones removed meanwhile
   closeModals();
   S.ytWhere = $('#ytWhereSel').value;
   let at = S.ytWhere === 'next' ? (S.current >= 0 ? S.current + 1 : S.queue.length) : undefined;
@@ -2164,7 +2245,7 @@ async function ytAddAll() {
       nDl += r.items.length || 1;
     }
   }
-  ytList.length = 0;
+  for (const r of batch) { const k = ytList.indexOf(r); if (k >= 0) ytList.splice(k, 1); }
   save();
   toast([nStream && `${nStream} streaming`, nDl && `${nDl} downloading`].filter(Boolean).join(' · ') + ((nStream || nDl) ? ' — added to the queue' : '') +
     (nAudio ? `${(nStream || nDl) ? ' · ' : ''}saving the sound of ${nAudio} video${nAudio === 1 ? '' : 's'} as MP3` : ''));
@@ -2189,7 +2270,7 @@ $('#ytList').addEventListener('click', (e) => {
 });
 $('#ytSetAll').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-m]'); if (!b) return;
-  S.ytMode = b.dataset.m; ytList.forEach(r => { r.mode = S.ytMode; }); renderYtList(); save();
+  S.ytMode = b.dataset.m; ytList.forEach(r => { if (!r.live) r.mode = S.ytMode; }); renderYtList(); save();
 });
 $('#ytClearList').onclick = () => { ytList.length = 0; renderYtList(); };
 $('#ytGoBtn').onclick = ytAddAll;
@@ -2198,6 +2279,59 @@ function rememberYT(m) {
   S.ytMeta[m.id] = { title: m.title, author: m.author || '' };
   const keys = Object.keys(S.ytMeta);
   if (keys.length > 3000) for (const k of keys.slice(0, keys.length - 3000)) delete S.ytMeta[k];
+}
+// ---- YouTube live channels (Settings › YouTube; the library's "YouTube live"; playlists) — as in BK Audio Player:
+// kept by the channel's live page, so each plays what the channel streams live then. A broadcast's own link
+// (watch?v=…) stops working when it ends, and many channels start a new broadcast every day. ----
+function channelName(url) { const c = (S.ytChannels || []).find(x => x.url === url); return (c && c.name) || channelLabel(url); }
+function channelTrack(c) { return { path: c.url, url: c.url, liveCh: c.url, name: c.name || channelLabel(c.url), ext: 'LIVE', root: 'YouTube', rootName: 'YouTube', rel: 'live channel', kind: 'channel' }; }
+// a channel's live page → a queue item of what it streams live now (kept with its channel), or null when it is
+// not live now (it says so)
+async function channelNow(url, quiet) {
+  const link = liveLinkOf(url); if (!link) return null;
+  let v;
+  try { v = await api.youtube.liveNow(link); } catch (e) { v = { error: String(e?.message || e) }; }
+  if (!v || !v.id || !(v.live || v.upcoming)) {
+    if (!quiet) toast(`“${channelName(link)}” is not live now${v && v.error && !/not live/i.test(v.error) ? ` (${v.error})` : ''}`);
+    return null;
+  }
+  rememberYT({ id: v.id, title: v.title, author: v.channel });
+  return ytTrack({ id: v.id, title: v.title || channelName(link), author: v.channel || channelName(link), live: true, ch: link });
+}
+// channels in a list → what they stream live now (the ones not live are left out and counted)
+async function resolveChannels(list) {
+  const out = []; let missed = 0;
+  const many = list.filter(isChannel).length > 1;
+  if (many) toast('Looking up what the live channels stream now…');
+  for (const t of list) {
+    if (!isChannel(t)) { out.push(t); continue; }
+    const r = await channelNow(t.liveCh, many);
+    if (r) out.push(r); else missed++;
+  }
+  if (many && missed) toast(`${missed} of the live channels ${missed === 1 ? 'is' : 'are'} not live now — left out`);
+  return { list: out, missed };
+}
+// a broadcast from a channel ended or stopped working: the channel may be live again with a new broadcast (a new
+// video) — that one takes its place in the queue and plays. Otherwise() runs when there is none.
+let liveFollowing = null;
+async function followLive(t, otherwise) {
+  if (liveFollowing === t) return;
+  liveFollowing = t;
+  const token = playToken;
+  let v = null;
+  try { v = await api.youtube.liveNow(t.ch); } catch {}
+  liveFollowing = null;
+  if (token !== playToken || S.queue[S.current] !== t) return;          // something else plays by now
+  if (v && v.id && v.live && v.id !== ytIdOf(t)) {
+    rememberYT({ id: v.id, title: v.title, author: v.channel });
+    durations.delete(t.path);
+    t.path = t.url = 'youtube:' + v.id; t.name = v.title || t.name; t.rel = v.channel || t.rel;
+    toast(`“${channelName(t.ch)}” started a new live stream — playing it`);
+    renderQueue(); save();
+    playIndex(S.current, { startAt: 0 });
+    return;
+  }
+  otherwise();
 }
 async function ytDownloadOne(link, { at, title, replace } = {}) {
   const dir = await ytDirNow();
@@ -2263,6 +2397,8 @@ api.youtube.onProgress(async (ev) => {
       const wasCurrent = S.current === i;
       S.queue.splice(i, 1, ...list);
       if (S.current > i) S.current += list.length - 1;
+      if (S.selected > i) S.selected += list.length - 1;
+      if (list.length !== 1) S.shuffleHistory = [];
       if (pvPinned === e) pvPinned = list[0] || null;
       renderQueue(); prepareAhead(list); save();
       if ((pendingPlay && pendingPlay.t === e) || wasCurrent) { pendingPlay = null; if (list[0]) playIndex(i); }
@@ -2292,11 +2428,84 @@ async function refreshYtInfo() {
   $('#ytDirName').textContent = `Downloads folder: ${await ytDirNow()}`;
   $('#ytQuality').value = S.ytQuality;
   $('#ytLibrary').checked = S.ytLibrary;
+  renderYtChannels();
   try {
     const st = await api.youtube.status();
     $('#ytInfo').textContent = st.installed ? `YouTube downloader: ready (version ${st.version || '?'})` : 'YouTube downloader: it is fetched automatically the first time you download';
   } catch {}
 }
+// ---- Settings › YouTube › YouTube live channels (as in BK Audio Player): kept by the channel's live page
+// (…/channel/UC…/live) — they play what the channel streams live now. Also in the library ("YouTube live"). ----
+let ytChEditing = '';                 // the channel being renamed (its live page)
+function renderYtChannels() {
+  const el = $('#ytChList'); if (!el) return;
+  const list = S.ytChannels || [];
+  el.innerHTML = list.length ? list.map((c, i) => `
+    <div class="yt-ch" data-url="${esc(c.url)}">
+      <i class="yt-ch-ic">${svg('youtube')}</i>
+      ${ytChEditing === c.url
+        ? `<input class="yt-ch-rename" maxlength="80" value="${esc(c.name || '')}" spellcheck="false"><button data-act="save" class="primary">Save</button><button data-act="cancel">Cancel</button>`
+        : `<div class="t"><div>${esc(c.name || channelLabel(c.url))}</div><div class="sub">${esc(c.url)}</div></div>
+      <button class="icon-btn small" data-act="up" title="Move up" ${i ? '' : 'disabled'}>${icon('up')}</button>
+      <button class="icon-btn small" data-act="rename" title="Rename">${icon('edit')}</button>
+      <button class="icon-btn small" data-act="rm" title="Remove">${icon('x')}</button>`}
+    </div>`).join('') : '<div class="set-note yt-ch-note">No live channels yet — paste a channel’s live page below.</div>';
+  const inp = el.querySelector('.yt-ch-rename'); if (inp) { inp.focus(); inp.select(); }
+}
+function ytChannelsChanged() {
+  save(); renderYtChannels(); renderFolders();
+  if (S.scope?.coll === 'live') renderResults();
+}
+// add a channel (or, with old, rename / change one); with no name the channel's own name comes from YouTube
+async function saveYtChannel(url, name, old) {
+  const link = liveLinkOf(url);
+  if (!link) return { ok: false, error: 'Paste a channel’s live page: youtube.com/channel/UC…/live or youtube.com/@name/live' };
+  const list = (S.ytChannels || []).filter(c => c.url !== old);
+  if (list.some(c => c.url === link)) return { ok: false, error: 'That channel is already in the list' };
+  name = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  let live = null;
+  if (!name || !old) { try { live = await api.youtube.liveNow(link); } catch (e) { live = { error: String(e?.message || e) }; } }
+  if (!name) name = (live && live.channel) || channelLabel(link);
+  const at = old ? (S.ytChannels || []).findIndex(c => c.url === old) : -1;
+  list.splice(at >= 0 ? at : list.length, 0, { url: link, name });
+  S.ytChannels = list; ytChannelsChanged();
+  toast(old ? `Saved “${name}”` : `Added the live channel “${name}”` + (live && live.live ? ' — live now' : live && live.upcoming ? ' — a live stream is coming' : ' — not live now; it plays when the channel is live'));
+  return { ok: true };
+}
+function removeYtChannel(url) {
+  const c = (S.ytChannels || []).find(x => x.url === url); if (!c) return false;
+  S.ytChannels = S.ytChannels.filter(x => x.url !== url); ytChannelsChanged();
+  toast(`Removed the live channel “${c.name || channelLabel(url)}”`);
+  return true;
+}
+$('#ytChAdd').onclick = async () => {
+  const url = $('#ytChUrl').value.trim(), name = $('#ytChName').value.trim();
+  if (!url) { toast('Paste the channel’s live page (youtube.com/channel/UC…/live)'); return; }
+  if (!liveLinkOf(url)) { toast('That is not a channel’s live page — it looks like youtube.com/channel/UC…/live or youtube.com/@name/live'); return; }
+  const b = $('#ytChAdd'); b.disabled = true; b.textContent = 'Reading…';
+  let r; try { r = await saveYtChannel(url, name); } finally { b.disabled = false; b.textContent = 'Add'; }
+  if (r && r.ok) { $('#ytChUrl').value = ''; $('#ytChName').value = ''; } else if (r) toast(r.error);
+};
+for (const id of ['#ytChUrl', '#ytChName']) $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#ytChAdd').click(); } });
+$('#ytChList').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-act]'), row = e.target.closest('.yt-ch'); if (!b || !row) return;
+  const url = row.dataset.url, list = S.ytChannels || [], i = list.findIndex(x => x.url === url); if (i < 0) return;
+  const c = list[i];
+  if (b.dataset.act === 'up' && i > 0) { [list[i - 1], list[i]] = [list[i], list[i - 1]]; ytChannelsChanged(); }
+  if (b.dataset.act === 'rename') { ytChEditing = url; renderYtChannels(); }
+  if (b.dataset.act === 'cancel') { ytChEditing = ''; renderYtChannels(); }
+  if (b.dataset.act === 'save') {
+    const name = row.querySelector('.yt-ch-rename').value.trim();
+    ytChEditing = '';
+    if (name && name !== c.name) await saveYtChannel(url, name, url); else renderYtChannels();
+  }
+  if (b.dataset.act === 'rm' && (settingsWin && !settingsWin.closed ? settingsWin : window).confirm(`Remove the live channel “${c.name || channelLabel(url)}”?\n\nPlaylists that play it keep it.`)) removeYtChannel(url);
+});
+$('#ytChList').addEventListener('keydown', (e) => {
+  if (!e.target.classList.contains('yt-ch-rename')) return;
+  if (e.key === 'Enter') { e.preventDefault(); e.target.closest('.yt-ch').querySelector('[data-act="save"]').click(); }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ytChEditing = ''; renderYtChannels(); }
+});
 $('#ytDirBtn').onclick = async () => { const d = await api.youtube.pickDir(); if (d) { S.ytDir = d; save(); refreshYtInfo(); toast('YouTube downloads will be saved to ' + d); } };
 $('#ytQuality').addEventListener('change', (e) => { S.ytQuality = e.target.value; save(); });
 $('#ytLibrary').addEventListener('change', (e) => { S.ytLibrary = e.target.checked; save(); });
@@ -2720,6 +2929,7 @@ function collTracks(c) {
   if (c === 'fav') return S.favs;
   if (c === 'recent') return S.recent.map(r => r.track);
   if (c === 'most') return Object.values(S.counts).sort((a, b) => b.n - a.n || b.last - a.last).slice(0, 300).map(x => x.track);
+  if (c === 'live') return (S.ytChannels || []).map(channelTrack);
   return [];
 }
 function timeAgo(ts) {
@@ -2815,6 +3025,7 @@ function moveInQueue(from, to) {
 function playNextTrack(t) { addToQueue([t], S.current >= 0 ? S.current + 1 : 0); }
 function playAll(list) {
   if (!list.length) return;
+  if (list.some(isChannel)) { resolveChannels(list).then(({ list: l }) => { if (l.length) playAll(l); }); return; }
   stop(true);
   S.queue = list.map(entry); S.current = -1; S.selected = -1; S.shuffleHistory = []; S.shuffleNextT = null; pvPinned = null;
   renderQueue(); prepareAhead(S.queue);
@@ -2864,7 +3075,7 @@ qList.addEventListener('contextmenu', (e) => {
     ...(isPic(t) ? [['', `Default size (${FIT_NAMES[S.imageFit]})`], ['contain', 'Fit to screen'], ['cover', 'Fill screen'], ['fill', 'Stretch to screen'], ['none', 'Original size'], ['scale-down', 'Original size, shrink if too big']]
       .map(([v, label]) => ({ label: `Size: ${label}`, icon: (t.imgFit || '') === v ? 'check' : 'dot', action: () => setPicFit(t, v) })) : []),
     isPic(t) && '-',
-    isYT(t) && { label: 'Download instead (plays without internet)', icon: 'download', action: () => ytDownload(['https://www.youtube.com/watch?v=' + ytIdOf(t)], t) },
+    isYT(t) && !t.live && { label: 'Download instead (plays without internet)', icon: 'download', action: () => ytDownload(['https://www.youtube.com/watch?v=' + ytIdOf(t)], t) },
     isDL(t) && t.dl && !['done', 'failed'].includes(t.dl.state) && { label: 'Cancel download', icon: 'x', danger: true, action: () => api.youtube.cancel(t.job) },
     !isPic(t) && t.startAt > 0 && { label: `Start from the beginning (now ${fmtTime(t.startAt)})`, icon: 'reset', action: () => { t.startAt = 0; renderQueue(); pvInfo(); schedulePreload(); save(); } },
     favItem(t),
@@ -2887,13 +3098,25 @@ $('#resultsList').addEventListener('contextmenu', (e) => {
       { label: 'Play next', icon: 'playNext', action: () => resultsSelAction('next') },
       { label: 'Play now', icon: 'playSmall', action: () => resultsSelAction('play') },
       '-',
-      { label: 'Add to favourites', icon: 'heart', action: () => addFavs(list) },
+      { label: 'Add to favourites', icon: 'heart', disabled: list.every(isChannel), action: () => addFavs(list.filter(x => !isChannel(x))) },
       { label: 'Select all', icon: 'list', action: () => selectAllIn('results') },
       { label: 'Clear the selection', icon: 'dot', action: () => resultsSelAction('none') },
     ]);
     return;
   }
   if (!rSel.has(t.path)) { rSel.clear(); rSel.add(t.path); rAnchor = +row.dataset.i; markResSel(); }
+  if (isChannel(t)) {             // a YouTube live channel: plays what the channel streams live now
+    showMenu(e, [
+      { label: 'Play now', icon: 'playSmall', action: () => playNow(t) },
+      { label: 'Play next', icon: 'playNext', action: () => playNextTrack(t) },
+      { label: 'Add to queue', icon: 'plus', action: () => addToQueue([t]) },
+      { label: 'Show in the preview', icon: 'eye', action: () => previewLibrary(t) },
+      '-',
+      { label: 'Live channels in Settings…', icon: 'gear', action: () => openSettings('YouTube') },
+      { label: 'Remove this live channel', icon: 'x', danger: true, action: () => removeYtChannel(t.liveCh) },
+    ]);
+    return;
+  }
   showMenu(e, [
     { label: 'Play now', icon: 'playSmall', action: () => playNow(t) },
     { label: 'Play next', icon: 'playNext', action: () => playNextTrack(t) },
@@ -2916,7 +3139,8 @@ $('#folderList').addEventListener('contextmenu', (e) => {
       { label: 'Play all (replace queue)', icon: 'playSmall', disabled: !list.length, action: () => playAll(list) },
       { label: 'Add all to queue', icon: 'plus', disabled: !list.length, action: () => addToQueue(list) },
       '-',
-      { label: { fav: 'Clear favourites', recent: 'Clear history', most: 'Reset play counts' }[c], icon: 'trash', danger: true, disabled: !list.length, action: () => clearColl(c) },
+      c === 'live' ? { label: 'Add / remove live channels…', icon: 'gear', action: () => openSettings('YouTube') }
+        : { label: { fav: 'Clear favourites', recent: 'Clear history', most: 'Reset play counts' }[c], icon: 'trash', danger: true, disabled: !list.length, action: () => clearColl(c) },
       { label: 'Hide from this list', icon: 'x', action: () => hidePart(c) },
     ]);
     return;
@@ -2980,7 +3204,7 @@ $('#uiZoom').addEventListener('change', (e) => { S.uiZoom = e.target.value; appl
 
 // every part of the window that can be hidden
 const SHOW_ITEMS = [
-  ['Library list', [['fav', 'Favourites'], ['recent', 'Recently played'], ['most', 'Most played'], ['addAll', '“Add all” button'], ['rescan', 'Rescan button'], ['kind', 'All / Videos / Pictures filter']]],
+  ['Library list', [['fav', 'Favourites'], ['recent', 'Recently played'], ['most', 'Most played'], ['live', 'YouTube live channels'], ['addAll', '“Add all” button'], ['rescan', 'Rescan button'], ['kind', 'All / Videos / Pictures filter']]],
   ['Videos', [['thumbs', 'Thumbnails'], ['sub', 'Folder name under each video'], ['fmt', 'Format tags (MP4, MKV…)'], ['dur', 'Lengths'], ['acts', 'Quick buttons on hover'], ['pvBtn', 'Preview (eye) buttons']]],
   ['Queue', [['preview', 'Preview of the next video'], ['queueTools', 'Save / playlists / clear buttons']]],
   ['Player', [['art', 'Live picture'], ['favBtn', 'Favourite (♡) button'], ['times', 'Time counters'], ['shuffle', 'Shuffle'], ['loopAll', 'Loop all'], ['loopOne', 'Loop one'], ['seamless', 'Seamless'], ['stopAfter', 'Stop after'], ['removePlayed', 'Remove played'], ['clearEnd', 'Clear at end'],
@@ -3026,7 +3250,7 @@ document.addEventListener('contextmenu', (e) => {
   if (!hit) return;
   showMenu(e, [
     { label: `Hide “${showLabel(hit[1])}”`, icon: 'x', action: () => hidePart(hit[1]) },
-    { label: 'Show / hide settings…', icon: 'gear', action: () => openSettings() },
+    { label: 'Show / hide settings…', icon: 'gear', action: () => openSettings('Show / hide') },
   ]);
 });
 
@@ -3065,9 +3289,44 @@ function settingsClosed() {
   if (settingsDialog.ownerDocument !== document) $('#settingsModal').appendChild(document.adoptNode(settingsDialog));
   settingsWin = null;
 }
-function openSettings() {
+// ---- Settings: each section folds open / closed with its arrow — one at a time, easier to read ----
+// (the sections are made here from the headings, so the window's markup stays as it was)
+(function foldSettings() {
+  const body = settingsDialog.querySelector('.dlg-body');
+  let inner = null;
+  for (const el of [...body.children]) {
+    if (el.tagName === 'H4') {
+      const name = el.textContent.trim();
+      const sec = document.createElement('section');
+      sec.className = 'set-sec'; sec.dataset.sec = name;
+      sec.innerHTML = `<button type="button" class="set-sec-head" aria-expanded="false" title="Show / hide ${esc(name)}"><span>${esc(name)}</span><i class="chev" aria-hidden="true">${svg('chev')}</i></button><div class="set-sec-body"></div>`;
+      body.insertBefore(sec, el); el.remove();
+      inner = sec.querySelector('.set-sec-body');
+      continue;
+    }
+    if (inner) inner.appendChild(el);
+  }
+  body.addEventListener('click', (e) => {
+    const h = e.target.closest('.set-sec-head'); if (!h) return;
+    const sec = h.parentElement;
+    openSetSec(sec.classList.contains('open') ? null : sec.dataset.sec);
+  });
+})();
+// open one section (and close the others); null closes them all
+function openSetSec(name) {
+  let opened = null;
+  settingsDialog.querySelectorAll('.set-sec').forEach(s => {
+    const on = s.dataset.sec === name;
+    s.classList.toggle('open', on);
+    s.querySelector('.set-sec-head').setAttribute('aria-expanded', String(on));
+    if (on) opened = s;
+  });
+  if (opened) setTimeout(() => opened.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 30);
+}
+function openSettings(section = null) {
   refreshDevices(); refreshCacheInfo(); refreshYtInfo();
-  if (settingsWin && !settingsWin.closed) { settingsWin.focus(); return; }
+  if (settingsWin && !settingsWin.closed) { if (section) openSetSec(section); settingsWin.focus(); return; }
+  openSetSec(section);                 // opens with every section folded (or the one asked for)
   const b = S.settingsBounds || {};
   const w = b.w || 580, h = b.h || Math.min(800, screen.availHeight - 40);
   const x = b.x ?? (window.screenX + Math.max(0, window.outerWidth - w - 30));
@@ -3104,6 +3363,8 @@ window.addEventListener('drop', async (e) => {
   if (isLinkDrop(e)) {
     const txt = e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain');
     if (ytLinksIn(txt).length) { e.preventDefault(); if (!$('#ytModal').hidden) ytAddLinks(txt); else openYT(txt); }
+    // any other link would otherwise open in place of the app (text dropped into a box is still typed in)
+    else if (!e.target.closest?.('input, textarea, [contenteditable]')) e.preventDefault();
     return;
   }
   if (!isExternal(e)) return;
@@ -3162,6 +3423,7 @@ const appReady = (async function init() {
   S.kindFilter = ['all', 'video', 'image'].includes(cfg.kindFilter) ? cfg.kindFilter : 'all';
   S.ytDir = cfg.ytDir || ''; S.ytQuality = ['720', '1080', 'best'].includes(cfg.ytQuality) ? cfg.ytQuality : '1080';
   S.ytLibrary = cfg.ytLibrary !== false; S.ytMeta = cfg.ytMeta && typeof cfg.ytMeta === 'object' ? cfg.ytMeta : {};
+  S.ytChannels = Array.isArray(cfg.ytChannels) ? cfg.ytChannels.filter(c => c && liveLinkOf(c.url)).map(c => ({ url: liveLinkOf(c.url), name: String(c.name || '').slice(0, 80) })) : [];
   S.ytMode = ['stream', 'download', 'audio'].includes(cfg.ytMode) ? cfg.ytMode : 'stream'; S.ytWhere = cfg.ytWhere === 'next' ? 'next' : 'end';
   try { ytBase = await api.youtube.base(); } catch {}
   pv.muted = true;
@@ -3193,7 +3455,10 @@ const appReady = (async function init() {
     let fi = 0;
     for (const [k, p] of cfg.queue.entries()) {
       let t = null;
-      if (String(p).startsWith('youtube:')) { const id = p.slice(8); const m = S.ytMeta[id] || {}; t = ytTrack({ id, title: m.title, author: m.author }); }
+      if (String(p).startsWith('youtube:')) {
+        const id = p.slice(8), m = S.ytMeta[id] || {}, lv = cfg.queueLive?.[k];
+        t = ytTrack({ id, title: m.title, author: m.author, live: !!lv, ch: typeof lv === 'string' ? liveLinkOf(lv) : '' });
+      }
       else if (found[fi] && found[fi].path === p) t = found[fi++];
       if (!t) continue;
       if (cfg.queueStarts?.[k]) t.startAt = cfg.queueStarts[k];

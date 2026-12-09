@@ -493,6 +493,9 @@ function flashBar() {
   idleTimer = setTimeout(() => { document.body.classList.remove('active'); document.body.classList.add('idle'); }, 3500);
 }
 document.addEventListener('contextmenu', (e) => e.preventDefault());
+// a file or link dropped on the video window must not replace the player page
+document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('drop', (e) => e.preventDefault());
 document.addEventListener('keydown', (e) => {
   if (mode === 'screen') return;
   if (e.key === 'Escape') { out.ctl('exitFullscreen'); return; }

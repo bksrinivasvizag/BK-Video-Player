@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld('api', {
   pickImage: () => ipcRenderer.invoke('dialog:pickImage'),
   playlists: {
     list: () => ipcRenderer.invoke('playlists:list'),
-    save: (name, paths, starts, durs, fits) => ipcRenderer.invoke('playlists:save', name, paths, starts, durs, fits),
+    save: (name, paths, starts, durs, fits, names) => ipcRenderer.invoke('playlists:save', name, paths, starts, durs, fits, names),
     load: (name) => ipcRenderer.invoke('playlists:load', name),
     remove: (name) => ipcRenderer.invoke('playlists:delete', name),
     exportM3U: (paths, name) => ipcRenderer.invoke('m3u:export', paths, name),
@@ -55,6 +55,7 @@ contextBridge.exposeInMainWorld('api', {
   youtube: {
     base: () => ipcRenderer.invoke('yt:base'),
     resolve: (link) => ipcRenderer.invoke('yt:resolve', link),
+    liveNow: (url) => ipcRenderer.invoke('yt:liveNow', url),      // a channel's live page: what it streams live now
     download: (link, opts) => ipcRenderer.invoke('yt:download', link, opts),
     cancel: (job) => ipcRenderer.invoke('yt:cancel', job),
     defaultDir: () => ipcRenderer.invoke('yt:defaultDir'),

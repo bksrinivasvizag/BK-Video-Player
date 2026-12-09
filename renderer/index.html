@@ -256,7 +256,7 @@
 
   <!-- Settings -->
   <div class="modal floating" id="settingsModal" hidden>
-    <div class="dialog">
+    <div class="dialog settings-dialog">
       <div class="dlg-hdr" title="Drag to move"><span>Settings<span class="drag-hint">drag to move</span></span><button class="icon-btn" data-close><i data-icon="x"></i></button></div>
       <div class="dlg-body">
         <h4>Layout</h4>
@@ -391,6 +391,10 @@
         </label>
         <label class="set-row check"><input type="checkbox" id="ytLibrary" checked> Show downloaded YouTube videos in the library</label>
         <div class="set-row inline"><span class="sub" id="ytInfo">YouTube downloader: …</span><button id="ytUpdateBtn">Update</button></div>
+        <div class="yt-ch-head">YouTube live channels</div>
+        <div class="set-note yt-ch-note">Kept by the channel’s live page — <b>youtube.com/channel/UC…/live</b> (the channel ID) or <b>youtube.com/@name/live</b> — so they always play what the channel streams live now. A live stream’s own link (watch?v=…) stops working when that broadcast ends (many channels start a new one every day). The same list is in the library (<b>YouTube live</b>).</div>
+        <div id="ytChList" class="yt-ch-list"></div>
+        <div class="set-row inline yt-ch-add"><input id="ytChUrl" type="text" placeholder="Channel’s live page: youtube.com/channel/UC…/live" spellcheck="false" autocomplete="off"><input id="ytChName" type="text" placeholder="Name (optional)" maxlength="80" spellcheck="false" autocomplete="off"><button id="ytChAdd">Add</button></div>
 
         <h4>Video formats</h4>
         <label class="set-row check"><input type="checkbox" id="prepareAhead" checked> Prepare videos as soon as they are added to the queue (AVI, WMV, FLV, MPEG…)</label>

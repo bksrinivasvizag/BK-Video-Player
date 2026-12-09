@@ -749,3 +749,44 @@ mark.hl { background: color-mix(in srgb, var(--accent) 32%, transparent); color:
 .pgm-frame.still img.pv-img { object-fit: contain; }
 .mode-btn, .mode-btn span { white-space: nowrap; }
 .mode-g { min-width: 0; }
+
+/* ---- Settings: foldable sections with big coloured headings (one open at a time; same as BK Audio Player) ---- */
+.settings-dialog .set-sec { border-bottom: 1px solid var(--border); }
+.settings-dialog .set-sec:last-child { border-bottom: none; }
+/* (button.set-sec-head inside .dlg-body: stronger than the dialogs' general button style above) */
+.settings-dialog .dlg-body button.set-sec-head:not(.icon-btn):not([data-theme]) { display: flex; align-items: center; gap: 10px; width: 100%; margin: 0; padding: 13px 8px;
+  background: none; border: none; border-radius: var(--row-radius); cursor: pointer; text-align: left;
+  font-family: var(--font); font-size: calc(17px * var(--fs, 1)); font-weight: 700; letter-spacing: .01em; text-transform: none;
+  color: var(--accent); }
+.settings-dialog .dlg-body button.set-sec-head:not(.icon-btn):not([data-theme]):hover { background: var(--hover); }
+.settings-dialog .dlg-body button.set-sec-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.settings-dialog .set-sec-head .chev { margin-left: auto; display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center;
+  border-radius: 50%; background: var(--chip); color: var(--accent); flex: none; transition: transform .18s ease; transform: rotate(90deg); }
+.settings-dialog .set-sec-head .chev svg { width: 16px; height: 16px; }
+.settings-dialog .set-sec.open > .set-sec-head .chev { transform: rotate(-90deg); }
+.settings-dialog .dlg-body .set-sec.open > button.set-sec-head:not(.icon-btn):not([data-theme]) { background: var(--sel); }
+.settings-dialog .set-sec-body { display: none; padding: 6px 8px 14px; }
+.settings-dialog .set-sec.open > .set-sec-body { display: block; }
+.settings-dialog .set-sec-body > :first-child { margin-top: 4px; }
+.theme-serene .settings-dialog .dlg-body .set-sec.open > button.set-sec-head:not(.icon-btn):not([data-theme]),
+.theme-serene-dark .settings-dialog .dlg-body .set-sec.open > button.set-sec-head:not(.icon-btn):not([data-theme]) { background: var(--chip); }
+
+/* ---- YouTube live channels (Settings › YouTube, the library's "YouTube live"; same as BK Audio Player) ---- */
+.live-tag { display: inline-block; font-size: 0.72em; font-weight: 700; letter-spacing: 0.04em; padding: 1px 5px; border-radius: 4px; background: #d93025; color: #fff; line-height: 1.4; }
+.qchip.live { background: #d93025; color: #fff; }
+.row.cur .qchip.live { background: #d93025; color: #fff; }
+.set-note { font-size: 11px; color: var(--muted); line-height: 1.5; margin: 0 0 8px; }
+.yt-ch-head { font-weight: 600; margin: 12px 0 2px; }
+.yt-ch-list { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 8px; }
+.yt-ch { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--input); border: 1px solid var(--border); }
+.yt-ch-ic { color: #e5484d; width: 18px; height: 18px; flex: none; display: inline-flex; }
+.yt-ch-ic svg { width: 18px; height: 18px; }
+.yt-ch .t { min-width: 0; flex: 1; }
+.yt-ch .t > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yt-ch .sub { font-size: 11.5px; color: var(--muted); }
+.yt-ch .icon-btn[disabled] { opacity: .3; pointer-events: none; }
+.yt-ch input.yt-ch-rename { flex: 1; min-width: 0; padding: 4px 7px; border-radius: 6px; border: 1px solid var(--accent); background: var(--bg); color: var(--text); font: inherit; outline: none; }
+.yt-ch-add { flex-wrap: wrap; }
+.yt-ch-add #ytChUrl { flex: 1 1 240px; min-width: 0; }
+.yt-ch-add #ytChName { flex: 0 1 160px; min-width: 110px; }
+.yt-ch-add input { padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--input); color: var(--text); outline: none; font: inherit; }

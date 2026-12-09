@@ -42,7 +42,7 @@
   };
   window.addEventListener('message', function (e) {
     const m = e.data;
-    if (!m || !m.bkytCmd) return;
+    if (e.source !== parent || !m || !m.bkytCmd) return;   // commands come only from the app page that holds this player
     // Play always wins over an earlier "seek but stay paused" (seeking a paused video never reaches
     // the playing state, so the flag would otherwise pause the next Play straight away)
     if (m.bkytCmd === 'play') keepPaused = false;

@@ -11,6 +11,16 @@ const fsp = fs.promises;
 const { spawn } = require('child_process');
 
 const ID_RE = /^[A-Za-z0-9_-]{11}$/;
+// a channel's live page — whatever it streams live at that moment (as in BK Audio Player):
+// youtube.com/channel/UC…/live · /@name/live · /c/name/live · /user/name/live → the page's address, or ''
+// (the same in main.js and the window)
+const LIVE_PAGE_RE = /^https?:\/\/(?:www\.|m\.)?youtube\.com\/((?:@[\w.-]+|channel\/[\w-]+|c\/[\w.-]+|user\/[\w.-]+))\/live\/?(?:[?#].*)?$/i;
+function liveLinkOf(text) {
+  let t = String(text || '').trim();
+  if (t && !/^https?:/i.test(t)) t = 'https://' + t;
+  const m = LIVE_PAGE_RE.exec(t);
+  return m ? `https://www.youtube.com/${m[1]}/live` : '';
+}
 const isWin = process.platform === 'win32';
 
 function parseTime(t) {
@@ -21,6 +31,8 @@ function parseTime(t) {
 }
 // understands youtube.com/watch?v=…, youtu.be/…, /shorts/…, /live/…, /embed/…, playlists
 function parseUrl(u) {
+  const live = liveLinkOf(u);
+  if (live) return { id: null, list: null, playlist: false, live, start: 0, url: live };   // a channel's live page
   let url;
   try { url = new URL(String(u).trim()); } catch { return null; }
   const host = url.hostname.toLowerCase().replace(/^(www|m|music)\./, '');
@@ -133,9 +145,31 @@ class YouTube {
       return { title: j.title, author: j.author_name };
     } catch { return null; }
   }
+  // a channel's live page (…/channel/UC…/live, …/@name/live): what it streams live now →
+  // { id, title, channel, live, upcoming } or { error } (not live now: "The channel is not live now")
+  async liveNow(link) {
+    const url = liveLinkOf(link);
+    if (!url) return { error: 'That is not a YouTube channel’s live page (…/channel/…/live or …/@name/live)' };
+    try { await this.ensure(); } catch (e) { return { error: e.message }; }
+    const r = await this.run(['--flat-playlist', '--ignore-errors', '--ignore-no-formats-error', '--skip-download', '--no-warnings',
+      '-O', '%(.{id,title,channel,uploader,live_status})j', url]);
+    let v = null;
+    for (const l of String(r.out || '').split(/\r?\n/)) {
+      if (!l.trim().startsWith('{')) continue;
+      try { const j = JSON.parse(l); if (ID_RE.test(j.id || '')) { v = j; break; } } catch {}
+    }
+    const err = lastError(r.err);
+    if (!v) return { link: url, error: /not (currently )?live|is not live|no live|offline/i.test(err) ? 'The channel is not live now' : friendly(err || 'YouTube did not answer') };
+    return { link: url, id: v.id, title: v.title || '', channel: v.channel || v.uploader || '', live: v.live_status === 'is_live', upcoming: v.live_status === 'is_upcoming' };
+  }
   async resolve(link) {
     const p = parseUrl(link);
     if (!p) return { error: 'This is not a YouTube link' };
+    if (p.live) {                      // a channel's live page: what it streams live now (kept with its channel)
+      const v = await this.liveNow(p.live);
+      if (!v.id || !(v.live || v.upcoming)) return { error: v.error || 'The channel is not live now' };
+      return { items: [{ id: v.id, title: v.title || `YouTube live ${v.id}`, author: v.channel, live: true, ch: p.live }] };
+    }
     if (!p.playlist) {
       const o = await this.oembed(p.id);
       return { items: [{ id: p.id, title: o ? o.title : `YouTube video ${p.id}`, author: o ? o.author : '', start: p.start }] };
@@ -233,4 +267,4 @@ function friendly(msg) {
   return msg;
 }
 
-module.exports = { YouTube, parseUrl };
+module.exports = { YouTube, parseUrl, liveLinkOf, LIVE_PAGE_RE };
