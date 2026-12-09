@@ -4,7 +4,7 @@
    item (or looping) happens without a black gap when "Seamless" is on. */
 'use strict';
 const $ = (s) => document.querySelector(s);
-const stage = $('#stage'), cover = $('#cover'), logo = $('#logo'), blackout = $('#blackout');
+const stage = $('#stage'), cover = $('#cover'), logo = $('#logo'), blackout = $('#blackout'), defpic = $('#defpic'), defpicImg = $('#defpicImg');
 let settings = { between: 'black', logo: '', fit: 'contain', mouseMode: 'lock', transition: 'cut', fadeDur: 1, ytBase: '', imageFit: 'contain', imageBg: 'black', logoFit: 'contain', logoBg: 'black' };
 let mode = 'window';
 let vol = 1, rate = 1, sinkId = '', seamless = false;
@@ -388,7 +388,16 @@ out.onCmd((c) => {
         if (settings.between !== 'hold') { kill(cur); cur = null; showCover(); ev('ytLive', { on: false }); }
       } else showCover();
       break;
-    case 'black': blackout.classList.toggle('on', !!c.on); sendFrame(true); break;
+    case 'black':      // (fade to black: over dur seconds)
+      blackout.style.transitionDuration = (c.dur > 0 ? Math.min(c.dur, 10) : 0.35) + 's';
+      blackout.classList.toggle('on', !!c.on); sendFrame(true); break;
+    case 'defpic':     // the default picture (PIC): over dur seconds
+      defpic.style.transitionDuration = (c.dur > 0 ? Math.min(c.dur, 10) : 0.35) + 's';
+      if (c.url && defpicImg.getAttribute('src') !== c.url) defpicImg.src = c.url;
+      defpicImg.style.objectFit = ['contain', 'cover', 'fill'].includes(c.fit) ? c.fit : 'contain';
+      defpic.classList.toggle('on', !!c.on && !!c.url);
+      if (defpicImg.complete) sendFrame(true); else defpicImg.onload = () => sendFrame(true);
+      break;
     case 'settings':
       settings = { ...settings, ...c };
       stage.querySelectorAll('video.layer').forEach(el => { el.style.objectFit = settings.fit; });
@@ -432,6 +441,11 @@ function sendFrame(force) {
     const TW = thumb.width, TH = thumb.height;
     if (blackout.classList.contains('on')) { out.frame('black'); return; }
     tctx.fillStyle = '#000'; tctx.fillRect(0, 0, TW, TH);
+    if (defpic.classList.contains('on')) {          // the default picture is on the screen
+      if (defpicImg.complete && defpicImg.naturalWidth) drawFitted(defpicImg, defpicImg.naturalWidth, defpicImg.naturalHeight, defpicImg.style.objectFit || 'contain');
+      try { out.frame(thumb.toDataURL('image/jpeg', 0.7)); } catch {}
+      return;
+    }
     let src = null, w = 0, h = 0;
     if (cover.classList.contains('on')) {
       if (cover.classList.contains('logo') && logo.complete && logo.naturalWidth) {
@@ -501,5 +515,10 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { out.ctl('exitFullscreen'); return; }
   if (e.key === 'F11' || ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); out.ctl('fullscreen'); return; }
   e.preventDefault();
-  out.key({ key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey, alt: e.altKey });
+  out.key({ key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, shift: e.shiftKey, alt: e.altKey, repeat: e.repeat });
+});
+// B / I are held for fade to black / to the default picture: the control window needs to know when it is let go
+document.addEventListener('keyup', (e) => {
+  if (mode === 'screen' || (e.code !== 'KeyB' && e.code !== 'KeyI')) return;
+  out.key({ key: e.key, code: e.code, up: true });
 });

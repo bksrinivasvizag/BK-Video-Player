@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="BK Video Remote">
+<title>BK Video Player — remote</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<!-- BK Video Player — phone / tablet remote. Everything here is driven by app.js; the player pushes its state live. -->
+<div id="app">
+  <header class="top">
+    <div class="top-left"><img src="/icon.png" alt="" class="logo"><span class="brand">BK Video Player</span></div>
+    <!-- section buttons: in the top bar, centred, on a tablet / phone held sideways (the phone upright uses the bottom bar) -->
+    <nav class="tabs" id="tabs"></nav>
+    <div class="top-right"><span id="conn" class="conn" title="Connected"></span><button id="custBtn" class="iconbtn" aria-label="Customize this remote"></button></div>
+  </header>
+  <div id="banner" class="banner" hidden>Connection lost — reconnecting…</div>
+
+  <main class="layout">
+    <!-- NOW PLAYING (its own box beside the sections on a tablet) -->
+    <section class="view now active" data-view="now">
+      <div class="np-title" id="title">Connecting…</div>
+      <div class="np-sub" id="sub"></div>
+      <input type="range" id="seek" class="seek" min="0" max="1000" value="0" aria-label="Position">
+      <div class="times"><span id="cur">0:00</span><span id="left"></span></div>
+      <div class="transport">
+        <button data-p="jump" data-a="-10" class="t-sm opt-jump" aria-label="Back 10 seconds"></button>
+        <button data-p="prev" class="t-md" aria-label="Previous"></button>
+        <button data-p="playpause" class="t-lg" id="pp" aria-label="Play or pause"></button>
+        <button data-p="next" class="t-md" aria-label="Next"></button>
+        <button data-p="jump" data-a="10" class="t-sm opt-jump" aria-label="Forward 10 seconds"></button>
+      </div>
+      <!-- Studio: what TAKE puts on the screen, and the buttons between the Preview and Program monitors -->
+      <div class="studio opt-studio">
+        <div class="pv-row">
+          <button data-p="preview" data-a="prev" class="iconbtn" aria-label="Previous item in the preview"></button>
+          <div class="pv-name" id="pvName"></div>
+          <button data-p="preview" data-a="next" class="iconbtn" aria-label="Next item in the preview"></button>
+        </div>
+        <div class="st-btns">
+          <button data-p="take" class="st take" title="TAKE: show the preview on the screen now">TAKE</button>
+          <button id="stAuto" class="st" title="AUTO on: the next item plays by itself. Off: each item waits for TAKE">AUTO</button>
+          <button id="stTrans" class="st" title="How the picture changes on TAKE, Next and AUTO: Cut or Fade">CUT</button>
+          <button id="stBlack" class="st ftb" title="FTB — fade to black: hold it for a moment. One tap brings the picture back">FTB</button>
+          <button id="stPic" class="st ftb pic" title="PIC — fade to the default picture: hold it for a moment. One tap goes back">PIC</button>
+        </div>
+        <label class="field inline"><span>Play on</span><select id="playOn"></select></label>
+      </div>
+      <!-- icons only (as in the player); Customize → "Show button names" adds the words -->
+      <div class="chips ctl">
+        <button data-p="stop" class="chip opt-stopfade" data-ico="stop" title="Stop" aria-label="Stop"><span class="lbl">Stop</span></button>
+        <button data-p="fade" class="chip opt-stopfade" data-ico="fade" title="Fade out and stop" aria-label="Fade out"><span class="lbl">Fade out</span></button>
+        <button data-t="shuffle" class="chip opt-shuffle" data-ico="shuffle" title="Shuffle" aria-label="Shuffle"><span class="lbl">Shuffle</span></button>
+        <button data-t="loopAll" class="chip opt-loopAll" data-ico="repeat" title="Loop all (repeat the whole queue)" aria-label="Loop all"><span class="lbl">Loop all</span></button>
+        <button data-t="loopOne" class="chip opt-loopOne" data-ico="repeat1" title="Loop one (repeat the current video)" aria-label="Loop one"><span class="lbl">Loop one</span></button>
+        <button data-t="removePlayed" class="chip opt-removePlayed" data-ico="removePlayed" title="Remove played: each video leaves the queue after it has played" aria-label="Remove played"><span class="lbl">Remove played</span></button>
+        <button data-t="clearEnd" class="chip opt-clearEnd" data-ico="clearEnd" title="Clear the queue when the last video has finished" aria-label="Clear at end"><span class="lbl">Clear at end</span></button>
+      </div>
+      <div class="volrow opt-volume">
+        <button id="mute" class="iconbtn" aria-label="Mute"></button>
+        <input type="range" id="vol" min="0" max="100" value="80" aria-label="Volume">
+        <span id="volNum" class="volnum"></span>
+      </div>
+      <label class="field inline opt-speed"><span>Speed</span><select id="speed"></select></label>
+      <div class="next opt-next" id="next"></div>
+    </section>
+
+    <section class="panes">
+
+      <!-- QUEUE -->
+      <section class="view" data-view="queue">
+        <div class="pane-head"><h2>Queue</h2><span id="qCount" class="muted"></span><span class="grow"></span>
+          <button id="qFind" class="btn small">Playing video</button><button id="qClear" class="btn small danger">Clear</button></div>
+        <div id="qList" class="list"></div>
+        <button id="qMore" class="btn wide" hidden>Show more</button>
+      </section>
+
+      <!-- LIBRARY -->
+      <section class="view" data-view="library">
+        <div class="pane-head"><h2>Library</h2></div>
+        <div class="search"><input id="libQ" type="search" placeholder="Search videos and pictures" autocomplete="off" enterkeyhint="search"><button id="libX" class="iconbtn" aria-label="Clear search" hidden></button></div>
+        <div class="seg" id="libSeg">
+          <button data-c="folders" class="on">Folders</button><button data-c="fav">Favourites</button><button data-c="recent">Recent</button><button data-c="most">Most played</button><button data-c="live">Live</button>
+        </div>
+        <div id="libCrumbs" class="crumbs"></div>
+        <div id="libActions" class="row-actions"></div>
+        <div id="libList" class="list"></div>
+      </section>
+
+      <!-- PLAYLISTS -->
+      <section class="view" data-view="playlists">
+        <div class="pane-head"><h2>Playlists</h2></div>
+        <div class="inline-form"><input id="plName" placeholder="Name for the queue" autocomplete="off"><button id="plSave" class="btn primary">Save queue</button></div>
+        <div id="plList" class="list"></div>
+      </section>
+
+      <!-- YOUTUBE -->
+      <section class="view" data-view="youtube">
+        <div class="pane-head"><h2>YouTube</h2></div>
+        <textarea id="ytText" rows="4" placeholder="Paste YouTube links here (videos, Shorts, live streams or whole playlists)"></textarea>
+        <div class="seg" id="ytMode"><button data-v="stream" class="on">Stream</button><button data-v="download">Download</button></div>
+        <div class="seg" id="ytWhere"><button data-v="end" class="on">End of the queue</button><button data-v="next">After the current video</button></div>
+        <button id="ytAdd" class="btn primary wide">Add to the queue</button>
+        <p class="hint">In the YouTube app tap <b>Share → Copy link</b>, then paste it here. Stream needs internet the whole time; Download saves the video on the PC first (a live stream is always streamed).</p>
+      </section>
+
+      <!-- VIDEO SCREEN -->
+      <section class="view" data-view="screen">
+        <div class="pane-head"><h2>Video screen</h2></div>
+        <p class="hint" style="margin-top:0">The video always plays on the PC. This phone / tablet is only the remote control.</p>
+        <label class="field"><span>Play on</span><select id="scrOn"></select></label>
+        <label class="switch"><input type="checkbox" id="scrBlack"><span>Faded to black (FTB)</span></label>
+        <label class="switch"><input type="checkbox" id="scrAuto"><span>AUTO: play the next item by itself (off = each item waits for TAKE)</span></label>
+        <label class="field"><span>Change from one video to the next (TAKE, Next, AUTO)</span><select id="scrTrans"></select></label>
+        <label class="field"><span>Sound output on the PC</span><select id="scrOut"></select></label>
+        <label class="field"><span>Fade-out length</span><select id="scrFade"></select></label>
+      </section>
+
+      <!-- TIMER -->
+      <section class="view" data-view="timer">
+        <div class="pane-head"><h2>Sleep timer</h2></div>
+        <div class="big-time" id="tLeft">Off</div>
+        <label class="field"><span>Stop playing</span><select id="tSleep"></select></label>
+        <div class="chips"><button id="tEnd" class="chip">After this video</button><button id="tOff" class="chip">Timer off</button></div>
+      </section>
+
+      <!-- MORE (phone): the other sections -->
+      <section class="view" data-view="more">
+        <div class="pane-head"><h2>More</h2></div>
+        <div class="tiles" id="moreGrid"></div>
+      </section>
+    </section>
+  </main>
+  <nav class="bottom" id="bottom"></nav>
+</div>
+
+<div id="sheet" class="sheet" hidden><div class="sheet-box"><div class="sheet-title" id="sheetTitle"></div><div id="sheetBody" class="sheet-body"></div><button class="sheet-cancel" data-close>Cancel</button></div></div>
+<div id="cust" class="sheet" hidden><div class="sheet-box cust-box" id="custBox"></div></div>
+<div id="gone" class="gone" hidden><div><h3>The remote key is missing or was changed</h3><p>Open BK Video Player → Settings → Remote control and scan the QR code.</p></div></div>
+<div id="toast" class="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>

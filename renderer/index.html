@@ -111,15 +111,22 @@
           </div>
           <div class="take-col" id="takeCol">
             <button class="tk" id="takeBtn" title="Show the preview on the screen now (T)"><i data-icon="take"></i><b>TAKE</b><small>cut to preview</small></button>
-            <div class="tk-seg" title="How TAKE changes the picture: CUT = instant, FADE = smooth crossfade (Q)"><button id="cutBtn" class="on">CUT</button><button id="mixBtn">FADE</button></div>
+            <div class="tk-trans">
+              <div class="tk-seg" title="How TAKE changes the picture: CUT = instant, FADE = smooth crossfade (Q)"><button id="cutBtn" class="on">CUT</button><button id="mixBtn">FADE</button></div>
+              <select id="tkDur" class="tk-dur" title="Fade time — how long FADE takes on TAKE, Next and AUTO (choosing one turns FADE on)"></select>
+            </div>
             <button class="tk-small on" id="autoBtn" title="AUTO: play the next item by itself when one ends. Off: wait for TAKE.">AUTO</button>
-            <button class="tk-small" id="blackBtn2" title="Black screen (B) — hides the picture, the sound keeps playing">BLACK</button>
+            <div class="tk-fades">
+              <button class="tk-ftb" id="blackBtn2" title="FTB — fade to black. Hold it for a moment (or hold B) so it is never pressed by accident. One press brings the picture back."><b>FTB</b><small id="ftbHint">hold</small></button>
+              <button class="tk-ftb tk-pic" id="picBtn2" title="PIC — fade to the default picture (Settings › Video screen). Hold it for a moment (or hold I). One press goes back."><b>PIC</b><small id="picHint">hold</small></button>
+            </div>
           </div>
           <div class="pgm-col" id="pgmCol">
             <div class="pv-frame pgm-frame empty" id="pgmFrame">
               <video id="pgmVideo" muted playsinline preload="auto"></video>
               <div class="pv-blur" id="pgmBlur"></div>
               <img id="pgmImg" class="pv-img" alt="">
+              <div class="pgm-pic" id="pgmPic"></div>
               <span class="pv-tag pgm-tag" id="pgmTag">PROGRAM</span>
               <span class="pv-tc" id="pgmTc"></span>
               <div class="pgm-cover" id="pgmCover"></div>
@@ -164,11 +171,13 @@
           <span class="hdr-title" id="queueTitle">Queue</span>
           <div class="hdr-actions">
             <button id="ytBtn" class="text-btn yt-btn" title="Add from YouTube — stream or download"><i data-icon="youtube"></i><span>YouTube</span></button>
+            <button id="schedBtn" class="icon-btn sched-btn" title="Scheduler — play videos, pictures or a YouTube live at set times"><i data-icon="clock"></i></button>
             <button id="savePlBtn" class="icon-btn" title="Save queue as playlist"><i data-icon="save"></i></button>
             <button id="loadPlBtn" class="icon-btn" title="Playlists"><i data-icon="list"></i></button>
             <button id="clearBtn" class="icon-btn" title="Clear queue"><i data-icon="trash"></i></button>
           </div>
         </div>
+        <div class="sched-soon" id="schedSoon" hidden></div>
         <div class="list" id="queueList"></div>
         <div class="selbar" id="qSelBar" hidden>
           <b id="qSelN">2 selected</b>
@@ -232,7 +241,8 @@
             <i data-icon="monitor"></i>
             <span class="out-label">Play on</span>
             <select id="playOnSelect" title="Where the video plays: a window, or full screen on a screen"></select>
-            <button id="blackBtn" class="icon-btn small toggle" title="Black screen (B) — hides the picture, the sound keeps playing"><i data-icon="screenOff"></i></button>
+            <button id="blackBtn" class="icon-btn small toggle" title="Fade to black — hold it for a moment (or hold B). One press brings the picture back."><i data-icon="screenOff"></i></button>
+            <button id="picBtn" class="icon-btn small toggle" title="Fade to the default picture — hold it for a moment (or hold I). One press goes back."><i data-icon="image"></i></button>
           </span>
           <span class="out-sep" id="outSep"></span>
           <label class="mini" id="speedMini" title="Playback speed"><i data-icon="speed"></i>
@@ -327,6 +337,18 @@
             <option value="fade:3">Fade — 3 seconds</option>
           </select>
         </label>
+        <label class="set-row">Fade to black (FTB) / to the default picture (PIC) — how long
+          <select id="ftbLen"><option value="0.5">½ second</option><option value="1">1 second</option><option value="2">2 seconds</option><option value="3">3 seconds</option></select>
+        </label>
+        <label class="set-row check"><input type="checkbox" id="ftbSound" checked> Fading to black or to the default picture also fades out the sound (it comes back with the video)</label>
+        <div class="set-row inline">Default picture (PIC — hold the button or the I key; with none chosen, PIC uses the Logo picture)
+          <button id="defPicBtn">Choose picture…</button>
+          <span class="sub" id="defPicName">No picture chosen</span>
+          <button id="defPicClear" class="icon-btn small" title="Remove the default picture"><i data-icon="x"></i></button>
+        </div>
+        <label class="set-row">Size of the default picture
+          <select id="defPicFit"><option value="contain">Fit to screen (whole picture)</option><option value="cover">Fill the screen (edges may be cut)</option><option value="fill">Stretch to the screen</option></select>
+        </label>
         <label class="set-row check"><input type="checkbox" id="keepOnTop"> Keep the video window on top of other windows (Window mode)</label>
         <label class="set-row check"><input type="checkbox" id="seamlessChk"> Seamless — no black gap when looping or going to the next item (the next one is loaded in advance)</label>
 
@@ -396,6 +418,17 @@
         <div id="ytChList" class="yt-ch-list"></div>
         <div class="set-row inline yt-ch-add"><input id="ytChUrl" type="text" placeholder="Channel’s live page: youtube.com/channel/UC…/live" spellcheck="false" autocomplete="off"><input id="ytChName" type="text" placeholder="Name (optional)" maxlength="80" spellcheck="false" autocomplete="off"><button id="ytChAdd">Add</button></div>
 
+        <h4>Scheduler</h4>
+        <div class="set-note">Videos, pictures and YouTube (also a channel’s live stream) that play on the video screen at set times — every day, today only, on a date or on selected days. The clock above the queue opens the Scheduler too; what plays within the next hour is shown above the queue. Schedules play while BK Video Player is open.</div>
+        <label class="set-row check"><input type="checkbox" id="setSchedOn"> Scheduler on — schedules play at their times</label>
+        <div class="set-row sched-sum" id="setSchedSum"></div>
+        <div class="set-row inline">
+          <button id="setSchedAdd" class="primary"><i data-icon="plus"></i> Add a new schedule</button>
+          <button id="setSchedOpen"><i data-icon="clock"></i> Open the Scheduler</button>
+        </div>
+        <div class="set-row inline"><span class="sub" id="setSchedFolder"></span><button id="setSchedFolderOpen">Open folder</button></div>
+        <div class="set-note">Videos chosen from a network drive (NAS) or a USB drive are copied to this folder when a schedule is saved, so they play at their time even when the NAS is off or the pendrive is out. Copies no schedule uses any more are removed by themselves.</div>
+
         <h4>Video formats</h4>
         <label class="set-row check"><input type="checkbox" id="prepareAhead" checked> Prepare videos as soon as they are added to the queue (AVI, WMV, FLV, MPEG…)</label>
         <div class="set-row inline">
@@ -420,6 +453,20 @@
         <label class="set-row check"><input type="checkbox" id="resumeLong" checked> Remember where I stopped in long videos (10 min or more)</label>
         <label class="set-row check"><input type="checkbox" id="startLogin"> <span id="startLoginLabel">Open BK Video Player when I log in</span></label>
         <label class="set-row check"><input type="checkbox" id="globalKeys"> Global shortcuts (work while the app is in the background)</label>
+
+        <h4>Remote control (Stream Deck / phone)</h4>
+        <label class="set-row check"><input type="checkbox" id="remoteOn"> Turn on remote control</label>
+        <label class="set-row check"><input type="checkbox" id="remoteLan"> Allow phones and tablets on the same Wi-Fi</label>
+        <div class="set-note">Stream Deck (or any app on this PC): a web-request action with <b>http://127.0.0.1:8766/api/take?k=KEY</b> for TAKE, or <b>…/api/black?k=KEY</b> for the black screen (KEY = the remote key below; the exact links are shown once it is on). A phone or tablet scans the QR code and gets the whole player: queue, library, playlists, YouTube, TAKE, BLACK, AUTO, Cut / Fade and Play on.</div>
+        <div id="remoteInfo" class="remote-info" hidden>
+          <div class="set-row rq-key-row" id="remoteKeyView">Remote key: <b id="remoteKey" class="rkey"></b>
+            <span class="rq-key-btns"><button id="remoteKeyEdit" title="Type a key of your own (4 to 20 letters or numbers)">Type my own key</button><button id="remoteNewKey" title="Make a random key">New random key</button></span></div>
+          <div class="set-row rq-key-row" id="remoteKeyEditRow" hidden>Remote key:
+            <input id="remoteKeyInput" class="rq-key" maxlength="20" spellcheck="false" autocomplete="off">
+            <button id="remoteKeySave" class="primary">Save</button> <button id="remoteKeyCancel">Cancel</button></div>
+          <div class="set-note rq-key-note" id="remoteKeyNote" hidden></div>
+          <div id="remoteLinks"></div>
+        </div>
 
         <h4>Updates</h4>
         <label class="set-row check"><input type="checkbox" id="autoUpdate" checked> Check for new versions automatically</label>
@@ -491,8 +538,55 @@
     </div>
   </div>
 
+  <!-- Scheduler: videos that play at set times (every day, a date, selected days) — as in BK Audio Player -->
+  <div class="modal" id="schedModal" hidden>
+    <div class="dialog sched-dialog">
+      <div class="dlg-hdr" title="Drag to move"><span id="schedTitle">Scheduler</span>
+        <label class="sched-master" title="Turn every schedule on or off"><input type="checkbox" id="schedOn"> Scheduler on</label>
+        <button class="icon-btn" data-close title="Close"><i data-icon="x"></i></button></div>
+      <div class="dlg-body">
+        <div id="schedListView">
+          <div class="sched-now" id="schedNowBox" hidden></div>
+          <div class="sched-list" id="schedList"></div>
+          <div class="sched-foot">
+            <button id="schedAddBtn" class="primary"><i data-icon="plus"></i><span>Add schedule</span></button>
+            <span class="spacer"></span><span class="sub" id="schedClock"></span>
+          </div>
+        </div>
+        <div id="schedEditView" hidden>
+          <label class="set-row">Name <input id="seName" type="text" maxlength="80" placeholder="For example: Morning class" autocomplete="off"></label>
+          <h5>Videos <span class="sub">— they play one after another</span></h5>
+          <div class="se-songs" id="seSongs"></div>
+          <div class="search se-search"><i data-icon="search"></i><input id="seSearch" type="search" placeholder="Search the library to add videos or pictures…" autocomplete="off" spellcheck="false"></div>
+          <div class="se-results" id="seResults" hidden></div>
+          <div class="set-row inline se-add-btns">
+            <select id="sePlaylist" title="Add everything in a saved playlist"><option value="">Add a playlist…</option></select>
+            <select id="seLiveCh" title="A YouTube live channel from Settings › YouTube: what it streams live at the scheduled time" hidden><option value="">Add a YouTube live channel…</option></select>
+            <button id="sePlaying" title="Add the video that is playing now">Add the playing video</button>
+            <button id="seFiles" title="Choose files on this computer, a network drive (NAS) or a USB drive"><i data-icon="folder"></i> Add files…</button>
+          </div>
+          <div class="set-row inline"><input id="seYt" type="text" placeholder="Or paste a YouTube link — a video, a playlist, or a channel’s live page (…/live)" spellcheck="false" autocomplete="off"><button id="seYtAdd">Add</button></div>
+          <div class="set-note">Videos on a network drive (NAS) or a USB drive are copied to this computer when you save, so they play even when the NAS is off or the pendrive is out.</div>
+          <h5>Times</h5>
+          <div class="se-times" id="seTimes"></div>
+          <div class="set-row inline se-time-row"><input id="seTime" type="time" value="07:00" step="60"><label class="se-until">until <input id="seUntil" type="time" step="60" title="Optional: the scheduled videos stop at this time — needed for a YouTube live"></label><button id="seTimeAdd">Add this time</button></div>
+          <div class="set-note">“until” is optional: the scheduled videos stop at that time, then what you choose below. A YouTube live needs it (a live stream never ends by itself).</div>
+          <h5>Play on</h5>
+          <span class="seg se-seg" id="seRepeat"><button data-r="daily">Every day</button><button data-r="today">Today only</button><button data-r="date">A date</button><button data-r="days">Selected days</button></span>
+          <div class="set-row" id="seDateRow" hidden><input id="seDate" type="date"></div>
+          <div class="se-days" id="seDays" hidden><button data-d="1">Mon</button><button data-d="2">Tue</button><button data-d="3">Wed</button><button data-d="4">Thu</button><button data-d="5">Fri</button><button data-d="6">Sat</button><button data-d="0">Sun</button></div>
+          <h5>After the scheduled videos</h5>
+          <span class="seg se-seg" id="seAfter"><button data-a="resume">Go back to the interrupted video</button><button data-a="next">Next in the queue</button><button data-a="stop">Stop</button></span>
+          <div class="set-note" id="seNote">At its time what is playing fades out, the scheduled videos play on the video screen — shown in amber in the queue — and each leaves the queue when it has played.</div>
+          <label class="set-row check"><input type="checkbox" id="seEnabled" checked> This schedule is on</label>
+          <div class="yt-actions"><button id="seCancel">Cancel</button><button id="seSave" class="primary">Save</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="ctx" id="ctxMenu" hidden></div>
-  <div class="drop-hint" id="dropHint"><div>Drop folders to add to the library<br>Drop videos or pictures to add to the queue<br>Drop a YouTube link to stream or download it</div></div>
+  <div class="drop-hint" id="dropHint"><div>Drop folders to add to the library<br>Drop videos or pictures to add to the queue — or on the preview to preview one<br>Drop a YouTube link to stream or download it</div></div>
   <div class="toast" id="toast"></div>
 </div>
 <script src="app.js"></script>

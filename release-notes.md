@@ -1,8 +1,23 @@
-## What's new in 1.2.5
+## What's new in 1.2.6
+
+- **Scheduler.** Play videos, pictures, playlists, YouTube links or a live channel at set times: once, every day or on chosen days, with an optional end time. What was playing fades out, the scheduled items play, then the video carries on where it was (or the next one plays, or it stops). The clock button above the queue opens it; anything due in the next hour shows above the queue under *Coming up*.
+- **Phone, tablet and Stream Deck control.** Settings → Remote control: scan the QR code with a phone on the same Wi-Fi to control the player from its browser (play, next, TAKE, AUTO, CUT/FADE, FTB, PIC, volume, queue). Stream Deck and other tools can use simple links.
+- **FTB (fade to black) and PIC (fade to the default picture)** in the Studio layout, set apart from TAKE. Hold the button for a moment (or hold B / I) so a stray click never changes the show; one press comes back. The sound fades too (can be switched off). Choose the default picture and the fade length in Settings → Video screen; with no picture chosen, PIC uses the Logo picture.
+- **Fade time under CUT / FADE:** 300 ms to 3 s.
+- **Drag any video onto the preview** — from the queue, the library or Windows Explorer — to preview it; TAKE plays it. A queue item taken this way moves up next to the played ones, so the ones it skipped still play.
+- **YouTube Live channels.** Settings → YouTube: add a channel's live page; the library's *YouTube live* lists them and plays whatever the channel streams live now, and follows it to its next broadcast.
+- **Settings** sections fold open and closed.
+- The same file is never added to the queue twice (Play next / Play now move the one already there).
+- The preview can't use the program's sound card, so the audience never hears the preview.
+- The TAKE column sits in the middle of the monitors at any window size.
+- Fixed: the place in a video was lost in some cases (removing the playing video, fading out, the sleep timer); the highlight jumped rows when rows above it changed; safer handling of dropped links and the YouTube player.
+
+If you have 1.2.3 or newer installed on Windows, this update comes by itself.
+
+### New in 1.2.5
 
 - *Remove played* now also works for pictures in the Studio layout. There a picture stays on the screen until you press TAKE or Next, so it leaves the queue when you move on from it with TAKE, Next or Play now. *Prev* keeps it, and in the other layouts pictures work as before: they leave when their time is up.
 
-If you have 1.2.3 or newer installed on Windows, this update comes by itself.
 
 ### New in 1.2.4
 

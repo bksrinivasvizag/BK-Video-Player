@@ -84,7 +84,7 @@ const fmtTime = (s) => {
 };
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 let toastTimer;
-function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms); }
+function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms); remoteNotify(msg); }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 function hashHue(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; }
 
@@ -145,7 +145,9 @@ const S = {
   shuffleHistory: [],
   // video screen
   between: 'black', logo: '', fit: 'contain', mouseMode: 'lock', keepOnTop: false,
-  transition: 'cut', fadeDur: 1,   // how the picture changes on TAKE / next: cut or fade
+  transition: 'cut', fadeDur: 1,
+  ftbLen: 1, ftbSound: true,     // fade to black / to the default picture: how long, and the sound with it
+  pic: false, defPic: '', defPicFit: 'contain',   // PIC: the default picture is on the screen; the picture; its size   // how the picture changes on TAKE / next: cut or fade
   black: false,
   pvListen: false,
   // pictures & formats
@@ -162,13 +164,17 @@ const asked = new Set();
 const playable = new Map();   // path -> { state: native | ready | queued | converting | failed, url, progress }
 let favSet = new Set();
 let fading = false;
+// Scheduler (see SCHEDULER below): the scheduled run playing now ({ id, after, interrupted, position, … }) or null
+let schedRun = null, schedN = 0;
+const inRun = (t, run = schedRun) => !!(t && t.sched && run && t.sched.run === run.id);
 let posFrozen = false;        // stopped: the saved place stays as it was until something plays again
 const shuffleDone = new Set(); // queue items already played in this shuffle round
 let ffmpegOk = true;
 
 // pictures stay on screen for a set time; in Studio (theme or layout) they stay until you press Next
 const studioMode = () => S.theme === 'studio' || S.ui === 'broadcast';
-const imgDur = (t) => studioMode() ? 0 : (t && t.imgDur !== undefined && t.imgDur !== null ? t.imgDur : S.imageSecs);
+// (a scheduled picture always shows for its time — also in Studio, where pictures otherwise wait for TAKE)
+const imgDur = (t) => studioMode() && !(t && t.sched) ? 0 : (t && t.imgDur !== undefined && t.imgDur !== null ? t.imgDur : S.imageSecs) || (t && t.sched ? 10 : 0);
 const durOf = (t) => isPic(t) ? imgDur(t) : t.live || isChannel(t) ? 0 : (durations.get(t.path) || 0);   // (a live stream has no length)
 // a live stream is on the screen: its times are shown as LIVE (YouTube reports how long the broadcast has run)
 const playingLive = () => { const t = S.queue[S.current]; return !!(t && t.live && player.src); };
@@ -223,24 +229,27 @@ const player = (() => {
 let initDone = false;   // never save before the saved settings/queue have been loaded
 function saveNow() {
   if (!initDone) return;
+  remoteNotify();       // a setting changed: phones / tablets see it at once (remote control)
   api.setConfig({
     folders: S.folders.map(f => ({ path: f.path, enabled: f.enabled })),
     queue: savedQueue().map(t => t.path),
     queueStarts: savedQueue().map(t => t.startAt || 0),
     queueDurs: savedQueue().map(t => (t.imgDur === undefined ? null : t.imgDur)),
     queueFits: savedQueue().map(t => t.imgFit || ''),
-    current: savedQueue().indexOf(S.queue[S.current]), position: player.currentTime || 0,
+    // (scheduled videos only visit the queue: during them the interrupted video is the one remembered)
+    current: savedQueue().indexOf(S.queue[S.current]?.sched && schedRun ? schedRun.interrupted : S.queue[S.current]),
+    position: S.queue[S.current]?.sched ? (schedRun ? schedRun.position : 0) : (player.currentTime || 0),
     ytDir: S.ytDir, ytQuality: S.ytQuality, ytLibrary: S.ytLibrary, ytMeta: S.ytMeta, ytMode: S.ytMode, ytWhere: S.ytWhere, ytChannels: S.ytChannels,
     queueLive: savedQueue().map(t => (isYT(t) && t.live ? (t.ch || 1) : 0)),     // live broadcasts (and the channel each came from)
     loopMode: S.loopMode, shuffle: S.shuffle, seamless: S.seamless, ui: S.ui, autoAdvance: S.autoAdvance, clearEnd: S.clearEnd, removePlayed: S.removePlayed, pgmMode: S.pgmMode, volume: S.volume, muted: S.muted, theme: S.theme,
     outputDeviceId: S.outputDeviceId, fadeLen: S.fadeLen, expanded: [...S.expanded],
     favs: S.favs, recent: S.recent, counts: S.counts, resume: S.resume, resumeLong: S.resumeLong, speed: S.speed, timeMode: S.timeMode, show: S.show, uiZoom: S.uiZoom, settingsBounds: S.settingsBounds,
     cueDeviceId: S.cueDeviceId, cueVolume: S.cueVolume, globalShortcuts: S.globalShortcuts, layout: S.layout,
-    between: S.between, logo: S.logo, fit: S.fit, mouseMode: S.mouseMode, keepOnTop: S.keepOnTop, transition: S.transition, fadeDur: S.fadeDur,
+    between: S.between, logo: S.logo, fit: S.fit, mouseMode: S.mouseMode, keepOnTop: S.keepOnTop, transition: S.transition, fadeDur: S.fadeDur, ftbLen: S.ftbLen, ftbSound: S.ftbSound, defPic: S.defPic, defPicFit: S.defPicFit,
     pictures: S.pictures, imageSecs: S.imageSecs, imageFit: S.imageFit, imageBg: S.imageBg, logoFit: S.logoFit, logoBg: S.logoBg, prepareAhead: S.prepareAhead, kindFilter: S.kindFilter,
   });
 }
-const savedQueue = () => S.queue.filter(t => !isDL(t));
+const savedQueue = () => S.queue.filter(t => !isDL(t) && !t.sched);
 const save = debounce(saveNow, 300);
 
 // ================= THEME =================
@@ -803,8 +812,22 @@ function addToQueue(tracks, at, quiet, then) {
     });
     return [];
   }
-  const list = tracks.map(entry);
-  const pos = at === undefined ? S.queue.length : at;
+  // no file is in the queue twice: one already there is not added again — added at a place (Play next, Play now, dropped
+  // between rows), the one in the queue moves there instead (scheduled entries don't count: they leave by themselves)
+  const inQ = new Map(S.queue.filter(t => !t.sched).map(t => [t.path, t]));
+  const seen = new Set(), fresh = [], moved = [], already = [], order = [];
+  for (const t of tracks) {
+    if (!t || seen.has(t.path)) continue;
+    seen.add(t.path);
+    const e = inQ.get(t.path);
+    if (!e) { fresh.push(t); order.push(t); continue; }
+    if (at !== undefined && e !== S.queue[S.current]) moved.push(e); else already.push(e);
+    order.push(e);
+  }
+  let at2 = at;
+  if (moved.length) { moveEntries(moved, at); at2 = S.queue.indexOf(moved[moved.length - 1]) + 1; }
+  const list = fresh.map(entry);
+  const pos = at2 === undefined ? S.queue.length : at2;
   S.queue.splice(pos, 0, ...list);
   if (at !== undefined) {
     if (S.current >= pos && S.current !== -1) S.current += list.length;
@@ -812,13 +835,24 @@ function addToQueue(tracks, at, quiet, then) {
     if (list.length && pos < S.queue.length - list.length) S.shuffleHistory = [];   // its positions moved
   }
   renderQueue(); prepareAhead(list); save();
-  if (!quiet) toast(list.length === 1 ? `Added “${list[0].name}”` : `Added ${plural(list.length, list)} to the queue`);
-  if (then) then(list);
-  return list;
+  const same = [...moved, ...already];
+  if (same.length && (!quiet || !list.length)) {
+    const what = same.length === 1 ? `“${same[0].name}” is already in the queue` : `${plural(same.length, same)} already in the queue`;
+    toast(list.length ? `Added ${plural(list.length, list)} — ${what} (not added twice)` : moved.length ? `${what} — moved it there` : `${what} — not added twice`);
+  } else if (!quiet && list.length) toast(list.length === 1 ? `Added “${list[0].name}”` : `Added ${plural(list.length, list)} to the queue`);
+  // (what the caller gets: the entries for what it asked for, the ones already in the queue included)
+  const k = new Map(fresh.map((t, n) => [t, list[n]]));
+  const result = order.map(t => k.get(t) || t);
+  if (then) then(result);
+  return result;
 }
 function playNow(t) {
   const at = S.current >= 0 ? S.current + 1 : S.queue.length;
-  addToQueue([t], at, true, ([e]) => { if (e) playIndex(S.queue.indexOf(e)); });
+  addToQueue([t], at, true, ([e]) => {
+    if (!e) return;
+    if (e === S.queue[S.current] && player.src) { if (player.paused) togglePlay(); toast(`“${e.name}” is already playing`); return; }
+    playIndex(S.queue.indexOf(e));
+  });
 }
 function removeFromQueue(i) {
   if (i < 0 || i >= S.queue.length) return;
@@ -841,6 +875,7 @@ function qChips(t, i) {
       : `Downloading${d.count > 1 ? ` ${d.index || 1} of ${d.count}` : ''} ${Math.round(d.progress || 0)}%`;
     return `<span class="qchip ${d.state === 'failed' ? 'fail' : 'prep'}" title="${esc(d.error || 'Saving this YouTube video, then it plays like any file')}">${txt}</span>`;
   }
+  if (t.sched) h += `<span class="qchip sched" title="Scheduled ${esc(t.sched.time)}${t.sched.name ? ' · ' + esc(t.sched.name) : ''} — leaves the queue when it has played">${icon('clock')}${esc(t.sched.time)}</span>`;
   if (isYT(t) && t.live) h += `<span class="qchip live" title="${t.ch ? `A live stream of “${esc(channelName(t.ch))}” — when it ends, the channel’s next live stream plays if it has started` : 'A YouTube live stream (needs internet)'}">LIVE</span>`;
   else if (isYT(t)) h += `<span class="qchip yt" title="Plays from YouTube (needs internet)">YouTube</span>`;
   const r = playable.get(t.path);
@@ -867,7 +902,7 @@ function renderQueue() {
     const lead = cur ? `<span class="num">${playingLead()}</span>` :
       `<span class="num">${studio ? String(i + 1).padStart(2, '0') : i + 1}</span>`;
     return `
-    <div class="row q ${cur ? 'cur' : ''} ${qSel.has(t) ? 'sel' : ''} ${S.current > i && !S.shuffle ? 'played' : ''}" data-i="${i}" data-path="${esc(t.path)}" draggable="true" title="${esc(t.path)}">
+    <div class="row q ${cur ? 'cur' : ''} ${qSel.has(t) ? 'sel' : ''} ${S.current > i && !S.shuffle && !t.sched ? 'played' : ''} ${t.sched ? 'sched' : ''}" data-i="${i}" data-path="${esc(t.path)}" draggable="true" title="${esc(t.path)}">
       <span class="grip">${icon('grip')}</span>${lead}
       ${thumbHtml(t)}
       <div class="t"><div>${esc(t.name)}${favMark(t)}</div><div class="sub">${esc(t.rootName)}${t.rel ? ' › ' + esc(relShow(t)) : ''}</div></div>
@@ -984,7 +1019,7 @@ api.media.onProgress((ev) => {
 let playToken = 0;
 let errorRun = 0;
 const LONG_TRACK = 600; // seconds — videos this long remember where you stopped
-const wantLoop = () => S.loopMode === 'one' && S.sleep?.mode !== 'end' && !S.seamless;
+const wantLoop = () => S.loopMode === 'one' && S.sleep?.mode !== 'end' && !S.seamless && !S.queue[S.current]?.sched;
 function startLoad(t, url, start, autoplay) {
   preKey = '';
   player.load(url, { startAt: isPic(t) ? 0 : start, autoplay, title: t.name, kind: t.kind || 'video', dur: isPic(t) ? imgDur(t) : 0, loop: wantLoop(), fit: isPic(t) ? t.imgFit || '' : '' });
@@ -997,12 +1032,14 @@ function skipAfterError(token) {
 }
 // where a long video was left last time (0 = start from the beginning / its own start point)
 function resumeAt(t) {
-  if (!t || isPic(t) || t.live || t.startAt || !S.resumeLong) return 0;
+  if (!t || isPic(t) || t.live || t.sched || t.startAt || !S.resumeLong) return 0;
   const r = S.resume[t.path] || 0, d = durations.get(t.path) || 0;
   return r > 5 && (!d || (d >= LONG_TRACK && r < d - 15)) ? r : 0;
 }
-async function playIndex(i, { autoplay = true, startAt, already = false, back = false } = {}) {
+// sched: started by the Scheduler itself (a scheduled video, or what comes after the scheduled videos)
+async function playIndex(i, { autoplay = true, startAt, already = false, back = false, sched = false } = {}) {
   if (!Number.isInteger(i) || i < 0 || i >= S.queue.length || !S.queue[i]) return;
+  if (schedRun || S.queue[S.current]?.sched) { i = schedBeforePlay(i, sched); if (i < 0) return; }
   cancelFade(); sleepStopping = false; waitingNext = false;
   rememberPosition();      // the video being left (Next, double-click…) — its time is still the old one here
   posFrozen = false;
@@ -1083,6 +1120,7 @@ function stop(silent) {
     freezePosition();      // save the place first: after Stop the time reads 0, which would erase it
     player.stop();
   }
+  if (!silent && schedRun) { cancelRun(); return; }   // Stop during scheduled videos: they leave the queue
   if (!silent) renderQueue();
 }
 // what plays after the current item (shown in the preview)
@@ -1115,6 +1153,7 @@ function nextIndex(auto) {
   return -1;
 }
 function next(auto = false, failed = false) {
+  if (S.queue[S.current]?.sched && schedRun) { schedAdvance(); return; }   // Next during a scheduled video
   const done = auto && !failed && S.removePlayed && S.loopMode !== 'one' ? S.queue[S.current] : null;
   const j = nextIndex(auto);
   const nt = j >= 0 ? S.queue[j] : null;
@@ -1144,6 +1183,15 @@ function finishedCurrent() {
 // a live broadcast from a channel that ends: the channel's next broadcast plays if it is live already
 player.addEventListener('ended', () => {
   const t = S.queue[S.current];
+  // what played ended by itself while it was fading out for scheduled videos: they start now (and afterwards the
+  // queue goes on with the next item — the interrupted one has finished)
+  if (schedRun && !(t && t.sched)) {
+    const first = S.queue.find(x => inRun(x));
+    if (first) { if (schedRun.after === 'resume') schedRun.after = 'next'; cancelFade(); playIndex(S.queue.indexOf(first), { sched: true, startAt: first.startAt || 0 }); return; }
+  }
+  // a scheduled video finished: it leaves the queue; the next scheduled one, or what the schedule says (a scheduled
+  // live stream before its end time: the channel's next broadcast, if it has started)
+  if (t && t.sched && schedRun) { if (schedLiveOn(t) && t.ch) followLive(t, () => schedAdvance()); else schedAdvance(); return; }
   if (isYT(t) && t.ch && S.loopMode !== 'one') followLive(t, onEnded); else onEnded();
 });
 function onEnded() {
@@ -1295,7 +1343,7 @@ function freezePosition() { rememberPosition(); posFrozen = true; }
 function rememberPosition() {
   if (posFrozen) return;
   const t = S.queue[S.current];
-  if (!t || isPic(t) || t.live || !S.resumeLong || !(player.duration >= LONG_TRACK)) return;   // (a live stream has no place to come back to)
+  if (!t || isPic(t) || t.live || t.sched || !S.resumeLong || !(player.duration >= LONG_TRACK)) return;   // (a live stream has no place to come back to)
   const c = player.currentTime;
   if (c > 5 && c < player.duration - 15) {
     delete S.resume[t.path]; S.resume[t.path] = Math.floor(c);   // re-insert = most recent
@@ -1440,6 +1488,10 @@ let preKey = '';
 function autoNextIndex() {
   if (S.current < 0 || !player.src) return -1;
   if (S.sleep?.mode === 'end' || sleepStopping) return -1;
+  // a scheduled video: only the next scheduled one is loaded in advance (after the last, the schedule decides)
+  const cs = S.queue[S.current];
+  if (cs && cs.sched) { const j = S.queue.findIndex(x => inRun(x) && x !== cs); return j; }
+  if (schedRun) return -1;
   if (S.loopMode === 'one') return S.current;
   return upNext();
 }
@@ -1492,7 +1544,7 @@ $('#fadeBtn').onclick = () => fadeOut();
 // ---- volume ----
 const vol = $('#volume');
 function applyVolume() {
-  if (!fading) player.volume = S.muted ? 0 : Math.pow(S.volume / 100, 2); // perceptual curve
+  if (!fading && !ftbVolTimer) player.volume = S.muted || ftbMute ? 0 : Math.pow(S.volume / 100, 2); // perceptual curve (silent while faded to black)
   vol.value = S.volume;
   vol.style.setProperty('--p', (S.muted ? 0 : S.volume) + '%');
   setIcon($('#muteBtn'), S.muted || S.volume === 0 ? 'mute' : S.volume < 50 ? 'volLow' : 'vol');
@@ -1503,19 +1555,38 @@ $('#muteBtn').onclick = () => { S.muted = !S.muted; applyVolume(); save(); };
 function changeVolume(d) { S.volume = clamp(S.volume + d, 0, 100); S.muted = false; applyVolume(); save(); }
 
 // ================= SOUND OUTPUT (sound card) =================
+// The preview ("Listen") and the program (what the audience hears) never share a sound card: the preview would be
+// heard by the audience. "System default" counts as the card it stands for (the same groupId).
+let devOpts = [];                        // [{ id, label }] as found
+const devGroup = new Map();              // deviceId -> groupId (the physical card)
+const sameCard = (a, b) => (a || 'default') === (b || 'default') || (!!devGroup.get(a) && devGroup.get(a) === devGroup.get(b));
+const cardName = (id) => (devOpts.find(o => o.id === id)?.label || 'that sound card');
+// in the preview's list the program's card is greyed out and labelled
+function markCards() {
+  const mark = (sels, otherId, tag, skip) => sels.forEach(sel => [...sel.options].forEach(o => {
+    const base = devOpts.find(d => d.id === o.value)?.label || o.textContent;
+    const off = !skip && sameCard(o.value, otherId);
+    o.disabled = off; o.textContent = off ? `${base} — ${tag}` : base;
+  }));
+  mark([$('#cueSelect'), $('#pvCueSel')], S.outputDeviceId, 'program sound', false);
+  mark([$('#outputSelect'), $('#outputSelect2')], S.cueDeviceId, 'preview sound', true);   // (the program may take any card)
+}
 async function refreshDevices() {
   let devs = [];
   try { devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audiooutput'); } catch {}
   const opts = [];
   const seen = new Set();
+  devGroup.clear();
   for (const [n, d] of devs.entries()) {
     if (seen.has(d.deviceId)) continue; seen.add(d.deviceId);
+    if (d.groupId) devGroup.set(d.deviceId, d.groupId);
     let label = d.label || `Output device ${n + 1}`;
     if (d.deviceId === 'default') label = 'System default' + (d.label ? ` (${d.label.replace(/^Default\s*-\s*/i, '')})` : '');
     if (d.deviceId === 'communications') label = 'Communications' + (d.label ? ` (${d.label.replace(/^Communications\s*-\s*/i, '')})` : '');
     opts.push({ id: d.deviceId, label });
   }
   if (!opts.some(o => o.id === 'default')) opts.unshift({ id: 'default', label: 'System default' });
+  devOpts = opts;
   const missing = S.outputDeviceId !== 'default' && !opts.some(o => o.id === S.outputDeviceId);
   const html = opts.map(o => `<option value="${esc(o.id)}">${esc(o.label)}</option>`).join('');
   for (const sel of [$('#outputSelect'), $('#outputSelect2'), $('#cueSelect'), $('#pvCueSel')]) { sel.innerHTML = html; }
@@ -1527,13 +1598,22 @@ async function refreshDevices() {
   } else {
     $('#outputSelect').value = $('#outputSelect2').value = S.outputDeviceId;
   }
+  // (a card came or went: the preview may now be on the program's card)
+  if (S.pvListen && sameCard(S.cueDeviceId, S.outputDeviceId)) { setListen(false, true); toast('Listen is off: the preview sound card is now the same as the program sound'); }
+  markCards();
 }
 async function setOutput(id, notify = true) {
+  // (the program may go to the preview's card: then Listen goes off, so the audience never hears the preview)
+  const takesPreviewCard = !sameCard(S.outputDeviceId, S.cueDeviceId) && sameCard(id, S.cueDeviceId);
   S.outputDeviceId = id;
   await player.setSinkId(id);
   if (notify) toast('Sound output: ' + ($('#outputSelect').selectedOptions[0]?.textContent || id));
   $('#outputSelect').value = $('#outputSelect2').value = S.outputDeviceId;
+  if (S.pvListen && sameCard(S.cueDeviceId, S.outputDeviceId)) setListen(false, true);
+  if (takesPreviewCard && notify) toast(`Sound output: ${cardName(id)} — it was the preview sound card: choose another one for the preview to listen again`);
+  markCards();
   save();
+  return true;
 }
 $('#outputSelect').addEventListener('change', (e) => setOutput(e.target.value));
 $('#outputSelect2').addEventListener('change', (e) => { $('#outputSelect').value = e.target.value; setOutput(e.target.value); });
@@ -1756,7 +1836,7 @@ function pvCtlSync(d = pvDur(), c = pvCurTime()) {
 $('#pvCtlPlay').onclick = () => togglePreviewPlay();
 $('#pvVol').addEventListener('input', (e) => {
   S.cueVolume = +e.target.value; applyCueVolume(); save();
-  if (!S.pvListen && S.cueVolume > 0) setListen(true);      // turning the volume up = I want to hear it
+  if (!S.pvListen && S.cueVolume > 0) setListen(true, true);   // turning the volume up = I want to hear it
 });
 $('#pvCueSel').addEventListener('change', (e) => setCueOutput(e.target.value));
 pv.addEventListener('timeupdate', pvSeekUpdate);
@@ -1805,7 +1885,12 @@ $('#pvPlayNow').onclick = () => {
   const t = pvT; if (!t) return;
   if (t._lib) { pvPinned = null; playNow(t); return; }
   const i = S.queue.indexOf(t);
-  if (i >= 0) { pvPinned = null; playIndex(i); }
+  if (i < 0) return;
+  pvPinned = null;
+  // a queue item taken out of order moves up to just after the playing one: it joins the played (faded) part once it
+  // has played, the items it skipped stay unplayed, and the queue carries on from where it was
+  if (!S.shuffle && !schedRun && !t.sched && S.current >= 0 && i !== S.current && i !== S.current + 1) moveEntries([t], S.current + 1);
+  playIndex(S.queue.indexOf(t));
 };
 $('#pvAddBtn').onclick = () => {
   const t = pvT; if (!t || !t._lib) return;
@@ -1832,31 +1917,69 @@ function previewLibrary(t) {
   pvPinned = { ...t, _lib: true, startAt: 0 };
   updatePreview();
 }
+// drag a video onto the preview — from the queue, the library or Windows Explorer — to preview it (TAKE then plays it)
+const pvDropCol = $('#pvFrame').closest('.pv-col');
+const pvCanDrop = (e) => !!drag || [...(e.dataTransfer?.types || [])].includes('Files');
+let pvDropDepth = 0;
+pvDropCol.addEventListener('dragenter', (e) => { if (!pvCanDrop(e)) return; pvDropDepth++; pvDropCol.classList.add('drop-on'); });
+pvDropCol.addEventListener('dragleave', () => { if (--pvDropDepth <= 0) { pvDropDepth = 0; pvDropCol.classList.remove('drop-on'); } });
+pvDropCol.addEventListener('dragover', (e) => { if (!pvCanDrop(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = drag ? (drag.type === 'queue' ? 'move' : 'copy') : 'copy'; });
+pvDropCol.addEventListener('drop', async (e) => {
+  if (!pvCanDrop(e)) return;
+  e.preventDefault(); e.stopPropagation();
+  pvDropDepth = 0; pvDropCol.classList.remove('drop-on'); dragDepth = 0; $('#dropHint').classList.remove('show');
+  const d = drag; drag = null; clearDropMarks();
+  if (d && d.type === 'queue') {
+    const i = S.queue.indexOf(d.items[0]);
+    if (i >= 0) { previewQueue(i); toast(`In the preview: ${S.queue[i].name} — TAKE to play it`); }
+    return;
+  }
+  let t = d && d.type === 'results' ? d.tracks[0] : null;
+  if (!d) {
+    const paths = [...e.dataTransfer.files].map(f => api.pathForFile(f)).filter(Boolean);
+    const { tracks } = await api.classifyPaths(paths);
+    t = tracks[0];
+    if (!t) { toast('Drop a video or a picture on the preview'); return; }
+  }
+  if (!t) return;
+  previewLibrary(t);
+  toast(`In the preview: ${t.name || 'video'} — TAKE to play it (it is added to the queue then)`);
+});
 // "Listen": hear the preview on a second sound card / headphones
 function applyCueVolume() {
   pv.volume = Math.pow(S.cueVolume / 100, 2);
   for (const r of [$('#cueVol'), $('#pvVol')]) { r.value = S.cueVolume; r.style.setProperty('--p', S.cueVolume + '%'); }
 }
 async function setCueOutput(id, notify = true) {
+  if (sameCard(id, S.outputDeviceId) && !(id === 'default' && !notify)) {
+    if (notify) toast(`${cardName(id)} is the program sound (what the audience hears) — choose another sound card for the preview, for example headphones`);
+    $('#cueSelect').value = $('#pvCueSel').value = S.cueDeviceId;
+    return false;
+  }
   try {
     if (typeof pv.setSinkId === 'function') await pv.setSinkId(id === 'default' ? '' : id);
     S.cueDeviceId = id;
     if (notify) toast('Preview sound: ' + ($('#cueSelect').selectedOptions[0]?.textContent || id));
   } catch { toast("Couldn't switch the preview sound to that device"); S.cueDeviceId = 'default'; }
   $('#cueSelect').value = $('#pvCueSel').value = S.cueDeviceId;
+  markCards();
   save();
+  return true;
 }
 $('#cueSelect').addEventListener('change', (e) => setCueOutput(e.target.value));
 $('#cueVol').addEventListener('input', (e) => { S.cueVolume = +e.target.value; applyCueVolume(); save(); });
 let cueWarned = false;
-function setListen(on) {
+function setListen(on, quiet) {
+  // the preview is never heard on the audience's speakers: Listen needs its own sound card
+  if (on && sameCard(S.cueDeviceId, S.outputDeviceId)) {
+    on = false;
+    if (!quiet || !cueWarned) toast('Listen needs its own sound card — the preview would be heard by the audience. Choose your headphones next to the preview volume');
+    cueWarned = true; quiet = true;
+  }
   S.pvListen = !!on;
   pv.muted = !S.pvListen;
   $('#pvListenBtn').classList.toggle('on', S.pvListen);
-  if (S.pvListen && S.cueDeviceId === S.outputDeviceId && !cueWarned) {
-    cueWarned = true;
-    toast('The preview sound uses the same speakers as the audience — choose your headphones next to the preview volume');
-  } else toast(S.pvListen ? 'Listen: on (only on the preview sound output)' : 'Listen: off — the preview is silent');
+  if (!quiet) toast(S.pvListen ? 'Listen: on (only on the preview sound output)' : 'Listen: off — the preview is silent');
 }
 $('#pvListenBtn').onclick = () => setListen(!S.pvListen);
 
@@ -1904,16 +2027,98 @@ async function toWindow() {
   renderPlayOn();
   toast('The video is now in a window — choose a screen in “Play on” to send it back');
 }
-// Black screen: hides the picture, the sound keeps playing
-function setBlack(on) {
-  S.black = !!on;
-  api.out.cmd({ cmd: 'black', on: S.black });
-  $('#blackBtn').classList.toggle('on', S.black);
-  $('#blackBtn2').classList.toggle('on', S.black);
-  updateLiveBadge(); pgSync(false);
-  toast(S.black ? 'Black screen: on (press B to show the picture again)' : 'Black screen: off');
+// ---- FTB / PIC: fade to black, or to the default picture (Settings › Video screen) — the picture, and the sound if
+// chosen, over S.ftbLen seconds. On the screen each is held for a moment (its button, or the B / I key) so it is never
+// pressed by accident; coming back is one press. One replaces the other. The remote, Stream Deck and the global
+// shortcut do it at once (they are chosen on purpose).
+const FADES = {
+  black: { btns: ['#blackBtn2', '#blackBtn'], hint: '#ftbHint', key: 'B', btn: 'FTB', name: 'Fade to black' },
+  pic: { btns: ['#picBtn2', '#picBtn'], hint: '#picHint', key: 'I', btn: 'PIC', name: 'Fade to the default picture' },
+};
+// what PIC fades to: the default picture; when none is chosen, the Logo picture; with neither, a plain black screen
+const picUrl = () => S.defPic || S.logo || '';
+function sendFade(kind) {
+  api.out.cmd(kind === 'black' ? { cmd: 'black', on: S.black, dur: S.ftbLen } : { cmd: 'defpic', on: S.pic, dur: S.ftbLen, url: picUrl(), fit: S.defPicFit });
 }
-$('#blackBtn').onclick = () => setBlack(!S.black);
+function setFade(kind, on, quiet) {
+  ftbEnd(false);
+  const other = kind === 'black' ? 'pic' : 'black';
+  if (on && S[other]) { S[other] = false; sendFade(other); }
+  S[kind] = !!on; sendFade(kind);
+  ftbSound(S.black || S.pic);
+  for (const k of Object.keys(FADES)) {
+    FADES[k].btns.forEach(s => $(s)?.classList.toggle('on', !!S[k]));
+    const h = $(FADES[k].hint); if (h) h.textContent = S[k] ? 'back' : 'hold';
+  }
+  $('#pgmFrame').style.setProperty('--ftb', S.ftbLen + 's');      // (the Program monitor fades as the screen does)
+  updateLiveBadge(); pgSync(false);
+  const what = kind === 'pic' && !S.defPic ? (S.logo ? 'Fade to the Logo picture' : 'Fade to a plain screen (no picture chosen)') : FADES[kind].name;
+  if (!quiet) toast(S[kind] ? `${what}${S.ftbSound ? ' — picture and sound' : ''} (press ${FADES[kind].btn} or ${FADES[kind].key} to come back)` : 'Back to the video');
+}
+function setBlack(on) { setFade('black', on); }
+function setPic(on) { setFade('pic', on); }
+const FTB_HOLD_MS = 800;
+let ftbHold = null;             // a hold in progress: { kind, timer, btns }
+function ftbStart(kind = 'black') {
+  if (S[kind]) { setFade(kind, false); return; }     // coming back: one press
+  if (ftbHold) return;
+  const btns = FADES[kind].btns.map(s => $(s)).filter(Boolean);
+  btns.forEach(b => { b.style.setProperty('--hold', FTB_HOLD_MS + 'ms'); b.classList.add('holding'); });
+  ftbHold = { kind, btns, timer: setTimeout(() => setFade(kind, true), FTB_HOLD_MS) };
+}
+// let go: before the time, nothing happens (it says how); released = the user let go (not a cancel)
+function ftbEnd(released) {
+  if (!ftbHold) return;
+  const f = FADES[ftbHold.kind];
+  clearTimeout(ftbHold.timer); ftbHold.btns.forEach(b => b.classList.remove('holding')); ftbHold = null;
+  if (released) toast(`${f.name}: hold ${f.btn} (or the ${f.key} key) for a moment`);
+}
+for (const [kind, f] of Object.entries(FADES)) for (const id of f.btns) {
+  const b = $(id); if (!b) continue;
+  b.addEventListener('pointerdown', (e) => { if (e.button === 0) { e.preventDefault(); ftbStart(kind); } });
+  b.addEventListener('pointerup', () => ftbEnd(true));
+  b.addEventListener('pointerleave', () => ftbEnd(false));
+  b.addEventListener('pointercancel', () => ftbEnd(false));
+  b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') e.preventDefault(); });   // (only a hold does it)
+}
+window.addEventListener('blur', () => ftbEnd(false));
+document.addEventListener('keyup', (e) => { if (e.code === 'KeyB' || e.code === 'KeyI') ftbEnd(true); });
+// the sound fades with the picture (and comes back with it)
+let ftbVolTimer = null, ftbMute = false;
+function ftbSound(down) {
+  clearInterval(ftbVolTimer); ftbVolTimer = null;
+  if (!S.ftbSound) { if (ftbMute) { ftbMute = false; applyVolume(); } return; }
+  if (down === ftbMute && !down) return;
+  ftbMute = down;
+  const from = player.volume, to = down ? 0 : (S.muted ? 0 : Math.pow(S.volume / 100, 2));
+  const steps = Math.max(1, Math.round(S.ftbLen * 20)); let k = 0;
+  ftbVolTimer = setInterval(() => {
+    k++; if (!fading) player.volume = from + (to - from) * Math.min(1, k / steps);
+    if (k >= steps) { clearInterval(ftbVolTimer); ftbVolTimer = null; if (!down) applyVolume(); }
+  }, 50);
+}
+$('#ftbLen').addEventListener('change', (e) => { S.ftbLen = +e.target.value || 1; save(); toast(`Fade to black / picture: ${S.ftbLen} s`); });
+$('#ftbSound').addEventListener('change', (e) => { S.ftbSound = e.target.checked; ftbSound(S.black || S.pic); save(); });
+// the default picture (Settings › Video screen): what PIC fades to
+const DEFPIC_SIZE = { contain: 'contain', cover: 'cover', fill: '100% 100%' };
+function showDefPic() {
+  let name = S.logo ? 'None — PIC uses the Logo picture' : 'None — PIC fades to a plain screen';
+  if (S.defPic) { try { name = decodeURIComponent(S.defPic.split('/').pop()); } catch { name = S.defPic; } }
+  $('#defPicName').textContent = name;
+  $('#defPicFit').value = S.defPicFit;
+  const p = $('#pgmPic');
+  p.style.backgroundImage = picUrl() ? `url("${picUrl().replace(/"/g, '%22')}")` : '';
+  p.style.backgroundSize = DEFPIC_SIZE[S.defPicFit] || 'contain';
+}
+$('#defPicBtn').onclick = async () => {
+  const u = await api.pickImage('Choose the default picture (PIC fades to it)');
+  if (!u) return;
+  S.defPic = u; showDefPic(); save();
+  if (S.pic) sendFade('pic');
+  toast('Default picture chosen — hold PIC (or the I key) to fade to it');
+};
+$('#defPicClear').onclick = () => { S.defPic = ''; showDefPic(); save(); if (S.pic) sendFade('pic'); };
+$('#defPicFit').addEventListener('change', (e) => { S.defPicFit = DEFPIC_SIZE[e.target.value] ? e.target.value : 'contain'; showDefPic(); save(); if (S.pic) sendFade('pic'); });
 // live picture of what is on the screen
 api.out.onFrame((url) => {
   const a = $('#art');
@@ -1924,8 +2129,8 @@ api.out.onFrame((url) => {
 function updateLiveBadge() {
   const b = $('#liveBadge');
   b.hidden = !outStatus.visible;
-  b.textContent = S.black ? 'BLACK' : player.paused ? (player.src ? 'PAUSED' : 'READY') : 'LIVE';
-  b.classList.toggle('black', S.black || player.paused);
+  b.textContent = S.black ? 'BLACK' : S.pic ? 'PICTURE' : player.paused ? (player.src ? 'PAUSED' : 'READY') : 'LIVE';
+  b.classList.toggle('black', S.black || S.pic || player.paused);
 }
 api.out.onEvent((e) => {
   if (e.type === 'closed') toast('Video window closed — press Play to show it again');
@@ -1933,7 +2138,7 @@ api.out.onEvent((e) => {
   if (e.type === 'screenBack') toast(`Screen ${e.n} is back — the video is showing on it again`);
   if (e.type === 'sinkError') { toast("Couldn't switch to that sound output — using system default"); S.outputDeviceId = 'default'; player.setSinkId('default'); $('#outputSelect').value = 'default'; save(); }
 });
-api.out.onKey((k) => handleKey({ key: k.key, code: k.code || '', ctrlKey: !!k.ctrl, metaKey: !!k.meta, shiftKey: !!k.shift, altKey: !!k.alt, target: document.body, preventDefault() {} }));
+api.out.onKey((k) => k.up ? ((k.code === 'KeyB' || k.code === 'KeyI') && ftbEnd(true)) : handleKey({ key: k.key, code: k.code || '', repeat: !!k.repeat, ctrlKey: !!k.ctrl, metaKey: !!k.meta, shiftKey: !!k.shift, altKey: !!k.alt, target: document.body, preventDefault() {} }));
 
 // ================= PLAYLISTS =================
 function openModal(id) {
@@ -1986,10 +2191,10 @@ async function savePlaylist() {
   if (!name) return toast('Type a name for the playlist');
   if (!S.queue.length) return toast('The queue is empty');
   // a live broadcast from a channel is kept as the channel's live page: next time it plays what the channel streams then
-  const names = {};
-  for (const t of S.queue) if (t.ch) names[t.ch] = channelName(t.ch);
-  await api.playlists.save(name, S.queue.map(t => t.ch || t.path), S.queue.map(t => (t.ch ? 0 : t.startAt || 0)),
-    S.queue.map(t => (t.imgDur === undefined ? null : t.imgDur)), S.queue.map(t => t.imgFit || ''), names);   // a picture's own "Show for" and "Size"
+  const names = {}, q = S.queue.filter(t => !t.sched);     // (scheduled videos only visit the queue)
+  for (const t of q) if (t.ch) names[t.ch] = channelName(t.ch);
+  await api.playlists.save(name, q.map(t => t.ch || t.path), q.map(t => (t.ch ? 0 : t.startAt || 0)),
+    q.map(t => (t.imgDur === undefined ? null : t.imgDur)), q.map(t => t.imgFit || ''), names);   // a picture's own "Show for" and "Size"
   $('#plName').value = ''; renderPlaylists(); toast(`Saved playlist “${name}”`);
 }
 $('#plSaveBtn').onclick = savePlaylist;
@@ -1998,9 +2203,13 @@ function loadTracks(tracks, replace, missing, label) {
   // live channels in a playlist: what each streams live now (the ones not live now count as missing)
   if (tracks.some(isChannel)) { resolveChannels(tracks).then(({ list, missed }) => loadTracks(list, replace, (missing || 0) + missed, label)); return; }
   if (replace) { stop(true); player.clear(); S.queue = []; S.current = -1; S.selected = -1; S.shuffleNextT = null; pvPinned = null; showNowPlaying(); }
+  // (a file already in the queue, or in the playlist twice, is not added twice)
+  const have = new Set(S.queue.filter(t => !t.sched).map(t => t.path)), n0 = tracks.length;
+  tracks = tracks.filter(t => t && !have.has(t.path) && have.add(t.path));
+  const twice = n0 - tracks.length;
   S.queue.push(...tracks);
   renderQueue(); prepareAhead(tracks); save();
-  toast(`${replace ? 'Loaded' : 'Appended'} “${label}” — ${plural(tracks.length, tracks)}${missing ? ` (${missing} missing)` : ''}`);
+  toast(`${replace ? 'Loaded' : 'Appended'} “${label}” — ${plural(tracks.length, tracks)}${missing ? ` (${missing} missing)` : ''}${twice ? ` (${twice} already in the queue — not added twice)` : ''}`);
 }
 $('#plList').addEventListener('click', async (e) => {
   const row = e.target.closest('[data-name]'); const act = e.target.closest('[data-act]')?.dataset.act;
@@ -2017,7 +2226,7 @@ $('#m3uImportBtn').onclick = async () => {
 };
 $('#m3uExportBtn').onclick = async () => {
   if (!S.queue.length) return toast('The queue is empty');
-  if (await api.playlists.exportM3U(S.queue.map(t => t.ch || t.path),$('#plName').value.trim() || 'Queue')) toast('Playlist exported');
+  if (await api.playlists.exportM3U(S.queue.filter(t => !t.sched).map(t => t.ch || t.path),$('#plName').value.trim() || 'Queue')) toast('Playlist exported');
 };
 
 // ================= LAYOUT: A Standard · B Studio (Preview + Program) · C Simple =================
@@ -2046,6 +2255,32 @@ function applyUI(u, notify) {
 $('#uiSelect').addEventListener('change', (e) => applyUI(e.target.value, true));
 $('#uiCards').addEventListener('click', (e) => { const b = e.target.closest('[data-ui]'); if (b) applyUI(b.dataset.ui, true); });
 
+// ---- Studio: the TAKE column sits in the middle of the monitors' pictures — equal space above and below. When the
+// pictures are smaller than the buttons, the column is made a little smaller (never below 70 %) so it doesn't stick out ----
+const takeColEl = $('#takeCol');
+function fitTakeCol() {
+  takeColEl.style.zoom = ''; takeColEl.style.marginTop = ''; takeColEl.style.width = '';
+  if (S.ui !== 'broadcast') return;
+  const fr = $('#pgmFrame').getBoundingClientRect(), base = takeColEl.getBoundingClientRect().top;   // (where it sits with no margin)
+  const kids = [...takeColEl.children].filter(k => k.offsetHeight);
+  if (!kids.length) return;
+  const first = kids[0].getBoundingClientRect().top, h = kids[kids.length - 1].getBoundingClientRect().bottom - first;   // the buttons themselves
+  if (!fr.height || !h) return;
+  const room = fr.height - 12;                          // (at least 6 px above and below)
+  const z = Math.max(0.7, Math.min(1, room / h));
+  const w = takeColEl.offsetWidth;
+  // (smaller, but just as wide on the screen: the monitors keep their size)
+  if (z < 1) { takeColEl.style.zoom = String(z); takeColEl.style.width = (w / z) + 'px'; }
+  const want = fr.top + (fr.height - h * z) / 2;           // where the first button should start
+  // (how far a margin moves a zoomed column differs between browser versions: measured, then set)
+  const probe = 20; takeColEl.style.marginTop = probe + 'px';
+  const at = kids[0].getBoundingClientRect().top;
+  takeColEl.style.marginTop = '0px';
+  const at0 = kids[0].getBoundingClientRect().top, per = (at - at0) / probe || z;
+  takeColEl.style.marginTop = Math.max(0, (want - at0) / per) + 'px';
+}
+new ResizeObserver(() => fitTakeCol()).observe($('#pgmFrame'));
+
 // ---- TAKE / AUTO (Studio layout, also work from the keyboard in every layout) ----
 function take() {
   if (pvT) { $('#pvPlayNow').click(); return; }
@@ -2068,7 +2303,6 @@ $('#takeBtn').onclick = take;
 $('#autoBtn').onclick = () => setAuto(!S.autoAdvance, true);
 $('#stopAfterBtn').onclick = () => setAuto(!S.autoAdvance, true);
 $('#autoChk').addEventListener('change', (e) => setAuto(e.target.checked, true));
-$('#blackBtn2').onclick = () => setBlack(!S.black);
 $('#pvCapIn').addEventListener('click', () => { if (pvT && !isPic(pvT) && pvT.startAt > 0) $('#pvFromStart').click(); });
 
 // ---- PROGRAM monitor: a silent copy of what is on the screen, kept in step with it ----
@@ -2121,6 +2355,7 @@ function pgSync(force) {
   }
   if (force && img && isPic(t)) stylePic(pgImg, pgFrame, $('#pgmBlur'), t);
   pgFrame.classList.toggle('black', S.black);
+  pgFrame.classList.toggle('pic', !!S.pic);
   pgFrame.classList.toggle('covered', !!url && pgCovered && S.between !== 'hold');
   const d = player.duration, c = player.currentTime;
   const lv = playingLive();
@@ -2429,6 +2664,7 @@ async function refreshYtInfo() {
   $('#ytQuality').value = S.ytQuality;
   $('#ytLibrary').checked = S.ytLibrary;
   renderYtChannels();
+  loadSchedSettings();
   try {
     const st = await api.youtube.status();
     $('#ytInfo').textContent = st.installed ? `YouTube downloader: ready (version ${st.version || '?'})` : 'YouTube downloader: it is fetched automatically the first time you download';
@@ -2510,6 +2746,519 @@ $('#ytDirBtn').onclick = async () => { const d = await api.youtube.pickDir(); if
 $('#ytQuality').addEventListener('change', (e) => { S.ytQuality = e.target.value; save(); });
 $('#ytLibrary').addEventListener('change', (e) => { S.ytLibrary = e.target.checked; save(); });
 $('#ytUpdateBtn').onclick = async () => { $('#ytInfo').textContent = 'Updating the YouTube downloader…'; const r = await api.youtube.update(); toast(r); refreshYtInfo(); };
+
+// ================= SCHEDULER: VIDEOS AT SET TIMES (as in BK Audio Player) =================
+// scheduler.js (main process) says when; this plays them. What is playing fades out (fade-out length), the
+// scheduled videos are put in the queue right after it (amber) and play on the video screen; each leaves the queue
+// when it has played (or is skipped); then what the schedule says: back to the interrupted video (from where it
+// was), the next item in the queue, or stop. Nothing that wasn't playing is started — it is only cued.
+const hhmm = (ms) => new Date(ms).toTimeString().slice(0, 5);
+const YT_WATCH_RE = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com\/watch\?(?:.*&)?v=|youtu\.be\/)([\w-]{11})/i;
+const seYtId = (p) => (YT_WATCH_RE.exec(String(p || '')) || [])[1] || '';
+const ytWatch = (id) => 'https://www.youtube.com/watch?v=' + id;
+// a scheduled live stream before its end time: when its broadcast ends the channel's next one is looked for
+function schedLiveOn(t) { const run = schedRun; return !!(t && t.live && t.sched && run && run.endAt && Date.now() < run.endAt - 5000); }
+const schedWaits = {}, schedWaitUntil = {};   // schedules waiting for a YouTube live to start (by schedule id)
+const SCHED_LIVE_WAIT_MS = 30000;
+async function schedulePlay(item, paths, label = '', endAt = 0) {
+  paths = paths || [];
+  // a channel's live page (…/live): what it streams live now. Not live yet: asked again every 30 s until the end
+  // time (or for half an hour) — what plays meanwhile goes on
+  const found = {};
+  for (const url of paths.filter(p => LIVE_PAGE_RE.test(p))) {
+    let v = null;
+    try { v = await api.youtube.liveNow(url); } catch (e) { v = { error: e.message }; }
+    if (v && v.id && v.live) { found[url] = v; continue; }
+    return schedLiveWait(item, paths, label, endAt, url, (v && (v.upcoming ? 'the live stream has not started yet' : v.error)) || 'not live');
+  }
+  const files = paths.filter(p => !found[p] && !seYtId(p));
+  const loaded = files.length ? await api.tracksFromPaths(files).catch(() => []) : [];
+  const tracks = [];
+  for (const p of paths) {        // (in their places)
+    const v = found[p];
+    if (v) { rememberYT({ id: v.id, title: v.title, author: v.channel }); tracks.push(ytTrack({ id: v.id, title: v.title || channelName(p), author: v.channel || channelName(p), live: true, ch: p })); continue; }
+    const id = seYtId(p);
+    if (id) { const m = S.ytMeta[id] || {}; tracks.push(ytTrack({ id, title: m.title, author: m.author })); continue; }
+    const t = loaded.find(x => x.path === p);
+    if (t) tracks.push(t);
+  }
+  clearTimeout(schedWaits[item.id]); delete schedWaits[item.id]; delete schedWaitUntil[item.id];
+  return schedStart(item, tracks, label, endAt);
+}
+function schedLiveWait(item, paths, label, endAt, url, why) {
+  const until = endAt || schedWaitUntil[item.id] || Date.now() + 30 * 60000;
+  schedWaitUntil[item.id] = until;
+  const title = item.name || 'YouTube live';
+  if (Date.now() + 30000 >= until) {
+    delete schedWaitUntil[item.id]; clearTimeout(schedWaits[item.id]); delete schedWaits[item.id];
+    toast(`Schedule “${title}”: the YouTube live did not start before its end time`);
+    schedShowNow(); return;
+  }
+  if (!schedWaits[item.id]) toast(`Schedule “${title}”: ${why} — trying again every 30 seconds until ${hhmm(until)}`);
+  clearTimeout(schedWaits[item.id]);
+  schedWaits[item.id] = setTimeout(() => { delete schedWaits[item.id]; schedulePlay(item, paths, label, endAt).catch(() => {}); }, SCHED_LIVE_WAIT_MS);
+  schedShowNow();
+}
+function schedStart(item, tracks, label, endAt) {
+  const title = item.name || (tracks[0] && tracks[0].name) || 'Scheduled videos';
+  if (!tracks.length) { toast(`Schedule “${title}”: none of its videos were found`); return; }
+  let run = schedRun;
+  const runId = run ? run.id : ++schedN;
+  const entries = tracks.map(t => ({ ...entry(t), sched: { run: runId, id: item.id, name: title, time: label } }));
+  if (run) {      // another schedule while scheduled videos play: its videos follow them (and its end time counts)
+    const last = Math.max(...S.queue.map((t, k) => (inRun(t, run) ? k : -1)));
+    S.queue.splice(last + 1, 0, ...entries);
+    if (S.selected > last) S.selected += entries.length;
+    if (endAt && (!run.endAt || endAt > run.endAt)) { run.endAt = endAt; schedEndAt(run, endAt, title); }
+    renderQueue(); save();
+    toast(`Scheduled ${label}: “${title}” plays after the scheduled videos${endAt ? ` (until ${hhmm(endAt)})` : ''}`);
+    return;
+  }
+  const cur = S.queue[S.current];
+  const playing = !!player.src && !player.paused && !pendingPlay;
+  run = schedRun = {
+    id: runId, after: ['resume', 'next', 'stop'].includes(item.after) ? item.after : 'resume',
+    interrupted: cur || null, position: player.currentTime || 0, wasPlaying: playing, at: S.current >= 0 ? S.current + 1 : 0,
+    endAt: endAt || 0,
+  };
+  S.queue.splice(run.at, 0, ...entries);
+  if (S.selected >= run.at) S.selected += entries.length;
+  renderQueue(); schedShowNow(); save();
+  toast(`Scheduled ${label}: “${title}”${endAt ? ` until ${hhmm(endAt)}` : ''}`);
+  schedEndAt(run, endAt, title);
+  const go = () => {
+    const k = S.queue.indexOf(entries[0]);
+    if (k >= 0 && schedRun === run && S.queue[S.current] !== entries[0]) playIndex(k, { sched: true, startAt: entries[0].startAt || 0 });
+  };
+  // a video fades out first (a picture or a paused video just gives way)
+  if (playing && cur && !isPic(cur) && S.fadeLen > 0) { fadeOut(S.fadeLen); setTimeout(go, S.fadeLen * 1000 + 150); } else go();
+}
+// the end time: the scheduled videos stop (a live stream would play on), then what the schedule says
+let schedEndTimer = null;
+function schedEndAt(run, endAt, title) {
+  clearTimeout(schedEndTimer);
+  if (!endAt) return;
+  schedEndTimer = setTimeout(() => {
+    if (schedRun !== run) return;
+    if (!S.queue.some(t => inRun(t, run))) { schedRun = null; schedShowNow(); return; }   // (the queue was cleared)
+    toast(`Schedule “${title}” ended at ${hhmm(endAt)}`);
+    schedAdvance({ all: true });
+  }, Math.max(0, endAt - Date.now()));
+}
+// before anything starts (playIndex): a scheduled video that was playing leaves the queue; picking an item that
+// isn't part of the scheduled run ends the run (its waiting videos leave the queue too)
+function schedBeforePlay(i, fromSched) {
+  const run = schedRun, target = S.queue[i], prev = S.queue[S.current];
+  if (prev && prev.sched && prev !== target) dropFinished(prev);
+  if (run && !fromSched && !inRun(target, run)) {
+    for (let k = S.queue.length - 1; k >= 0; k--) if (inRun(S.queue[k], run)) dropFinished(S.queue[k]);
+    schedRun = null; clearTimeout(schedEndTimer);
+    setTimeout(schedShowNow);
+  }
+  return S.queue.indexOf(target);
+}
+// a scheduled video finished (or Next): the next one, or what the schedule says
+function schedAdvance({ all = false } = {}) {
+  const run = schedRun, cur = S.queue[S.current];
+  const rest = run ? S.queue.filter(t => inRun(t, run) && t !== cur) : [];
+  if (rest.length && !all) { playIndex(S.queue.indexOf(rest[0]), { sched: true, startAt: rest[0].startAt || 0 }); return; }
+  // the run is over: its videos leave the queue
+  for (let k = S.queue.length - 1; k >= 0; k--) if (inRun(S.queue[k], run) || S.queue[k] === cur && cur.sched) dropFinished(S.queue[k]);
+  schedRun = null; clearTimeout(schedEndTimer);
+  ++playToken; pendingPlay = null;
+  stop(true);
+  S.current = -1; S.shuffleHistory = []; qSel.clear(); S.selected = -1;
+  const back = run && run.interrupted ? S.queue.indexOf(run.interrupted) : -1;
+  const nextAt = run && S.queue.length ? Math.min(run.at, S.queue.length - 1) : -1;
+  const after = run ? run.after : 'stop';
+  const go = after === 'resume' && back >= 0 ? back : after === 'next' && nextAt >= 0 ? nextAt : -1;
+  if (go >= 0 && run.wasPlaying) playIndex(go, after === 'resume' ? { startAt: run.position } : {});
+  else {       // stop, or nothing was playing: the screen clears and the item is cued (Play / TAKE starts it)
+    player.clear();
+    S.selected = go >= 0 ? go : back;
+    showNowPlaying();
+  }
+  renderQueue(); save(); schedShowNow();
+}
+// Stop during scheduled videos: they leave the queue; the interrupted video is cued again
+function cancelRun() {
+  const run = schedRun; if (!run) return;
+  for (let k = S.queue.length - 1; k >= 0; k--) if (inRun(S.queue[k], run)) dropFinished(S.queue[k]);
+  schedRun = null; clearTimeout(schedEndTimer);
+  S.current = -1; qSel.clear();
+  S.selected = run.interrupted ? S.queue.indexOf(run.interrupted) : -1;
+  showNowPlaying(); renderQueue(); schedShowNow(); save();
+}
+// "Stop" in the Scheduler: the scheduled videos stop now (then what the schedule says)
+function schedStop() {
+  for (const k of Object.keys(schedWaits)) { clearTimeout(schedWaits[k]); delete schedWaits[k]; delete schedWaitUntil[k]; }
+  if (schedRun) schedAdvance({ all: true });
+  schedShowNow();
+}
+
+// ---- what the Scheduler (main process) tells this window ----
+const schedPending = [];        // due before the window was ready
+api.sched.onEvent((ev) => {
+  if (ev.kind === 'fire') { if (initDone) schedulePlay(ev.item, ev.paths, ev.label, ev.endAt); else schedPending.push(ev); return; }
+  if (ev.kind === 'soon') { schedSoonList = ev.soon || []; renderSoon(); return; }
+  if (ev.kind === 'toast') { toast(ev.msg); return; }
+  if (ev.kind === 'changed') { if (!$('#schedModal').hidden && !$('#schedListView').hidden) loadSchedules(); if (settingsWin && !settingsWin.closed) loadSchedSettings(); }
+});
+const schedReady = setInterval(() => {
+  if (!initDone) return;
+  clearInterval(schedReady);
+  for (const ev of schedPending.splice(0)) schedulePlay(ev.item, ev.paths, ev.label, ev.endAt);
+  api.sched.soon().then((s) => { schedSoonList = s || []; renderSoon(); }).catch(() => {});
+}, 300);
+
+// ---- the Scheduler window: a list of schedules, and an editor for one ----
+let SCHED = null;            // api.sched.list()
+let seItem = null;           // the schedule being edited
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+async function loadSchedules() {
+  const r = await api.sched.list().catch(() => null);
+  if (!r || !r.ok) return;
+  SCHED = r; renderSchedules(); schedShowNow();
+}
+function openScheduler() {
+  showSchedList();
+  openModal('#schedModal');
+  loadSchedules();
+}
+$('#schedBtn').onclick = openScheduler;
+function showSchedList() {
+  $('#schedEditView').hidden = true; $('#schedListView').hidden = false;
+  $('#schedTitle').textContent = 'Scheduler'; seItem = null;
+}
+function whenText(n) {
+  if (!n) return '—';
+  if (n.today) return 'next ' + n.time;
+  const d = new Date(n.date + 'T00:00:00'), t = new Date(); t.setDate(t.getDate() + 1);
+  const tomorrow = d.getFullYear() === t.getFullYear() && d.getMonth() === t.getMonth() && d.getDate() === t.getDate();
+  return (tomorrow ? 'tomorrow ' : DAYS[d.getDay()] + ' ') + n.time;
+}
+const AFTER_TEXT = { resume: 'then back to the interrupted video', next: 'then the next in the queue', stop: 'then stop' };
+function renderSchedules() {
+  if (!SCHED) return;
+  $('#schedOn').checked = !!SCHED.on;
+  $('#schedClock').textContent = `Times use this computer’s clock — now ${SCHED.now}`;
+  const el = $('#schedList');
+  el.classList.toggle('all-off', !SCHED.on);
+  if (!SCHED.items.length) {
+    el.innerHTML = '<div class="empty">No schedules yet.<br>Press <b>Add schedule</b> to play videos, pictures or a YouTube live at set times — every day, today only, on a date or on selected days.</div>';
+    return;
+  }
+  el.innerHTML = SCHED.items.map(it => {
+    const next = it.done ? 'done' : !it.enabled ? 'off' : whenText(it.next);
+    const n = (it.videos || []).length, waitN = (it.videos || []).filter(s => s.where === 'wait').length;
+    return `<div class="row sched-row ${it.enabled && !it.done ? '' : 'off'}" data-id="${esc(it.id)}">
+      <input type="checkbox" class="sched-en" data-act="enable" title="This schedule on / off" ${it.enabled ? 'checked' : ''}>
+      <div class="t"><div>${esc(it.name || (it.videos[0] && it.videos[0].name) || 'Schedule')}</div>
+        <div class="sub">${esc(it.summary)} · ${n} item${n === 1 ? '' : 's'} · ${esc(AFTER_TEXT[it.after] || '')}${waitN ? ` · <span class="se-where wait">${waitN} waiting to be copied to this computer</span>` : ''}</div></div>
+      <span class="sub sched-next">${esc(next)}</span>
+      <button class="icon-btn" data-act="run" title="Play it now (to try it)">${icon('playSmall')}</button>
+      <button class="icon-btn" data-act="edit" title="Edit">${icon('edit')}</button>
+      <button class="icon-btn" data-act="delete" title="Delete">${icon('trash')}</button>
+    </div>`;
+  }).join('');
+}
+// what is playing from a schedule now (top of the window), and the clock button lit while it plays
+function schedShowNow() {
+  const curT = S.queue[S.current];
+  const on = !!(curT && curT.sched);
+  const waiting = Object.keys(schedWaits).length;
+  $('#schedBtn').classList.toggle('on', on || !!waiting);
+  const box = $('#schedNowBox'); if (!box) return;
+  const parts = [];
+  if (on) parts.push(`Playing scheduled “${esc(curT.sched.name)}” (${esc(curT.sched.time)}) on the video screen`);
+  if (waiting) parts.push(`${waiting === 1 ? 'A schedule is' : waiting + ' schedules are'} waiting for a YouTube live to start`);
+  box.hidden = !parts.length;
+  if (parts.length) box.innerHTML = `${icon('clock')}<span>${parts.join('<br>')}</span><button id="schedStopBtn" class="text-btn">Stop</button>`;
+}
+$('#schedNowBox').addEventListener('click', (e) => { if (e.target.closest('#schedStopBtn')) schedStop(); });
+player.addEventListener('play', schedShowNow);
+player.addEventListener('pause', schedShowNow);
+// coming up within the hour: the time and the videos, in amber above the queue (as in BK Audio Player)
+let schedSoonList = [], soonSig = null;
+function soonWhen(m) { return m <= 0 ? 'now' : m < 60 ? `in ${m} min` : 'in 1 hour'; }
+function renderSoon() {
+  const list = Array.isArray(schedSoonList) ? schedSoonList : [];
+  const sig = JSON.stringify(list);
+  if (sig === soonSig) return;
+  soonSig = sig;
+  const el = $('#schedSoon');
+  el.hidden = !list.length;
+  if (!list.length) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="soon-hdr">${icon('clock')}<span>Coming up — next hour</span></div>` + list.map(s => {
+    const shown = (s.videos || []).slice(0, 3);
+    const txt = shown.join(' · ') + (s.count > shown.length ? ` + ${s.count - shown.length} more` : '');
+    return `<div class="row soon-row" data-sid="${esc(s.id)}" title="Open this schedule">
+      <span class="soon-time"><b>${esc(s.time)}${s.until ? `–${esc(s.until)}` : ''}</b><small>${esc(soonWhen(s.mins))}</small></span>
+      <div class="t"><div>${esc(txt || s.name || 'Scheduled videos')}</div>
+        <div class="sub">${esc(s.name || 'Schedule')} · ${s.count} item${s.count === 1 ? '' : 's'} · what plays fades out and it plays on the video screen, ${esc(AFTER_TEXT[s.after] || '')}</div></div>
+    </div>`;
+  }).join('');
+}
+$('#schedSoon').addEventListener('click', async (e) => {
+  const row = e.target.closest('[data-sid]'); if (!row) return;
+  openScheduler();
+  const r = await api.sched.list().catch(() => null);
+  if (!r || !r.ok) return;
+  SCHED = r; renderSchedules();
+  const it = SCHED.items.find(x => x.id === row.dataset.sid);
+  if (it) editSchedule(it);
+});
+$('#schedOn').addEventListener('change', async (e) => { const r = await api.sched.setOn(e.target.checked); if (r && r.msg) toast(r.msg); loadSchedules(); });
+$('#schedAddBtn').onclick = () => editSchedule(null);
+$('#schedList').addEventListener('click', async (e) => {
+  const row = e.target.closest('[data-id]'); if (!row || !SCHED) return;
+  const id = row.dataset.id, it = SCHED.items.find(x => x.id === id); if (!it) return;
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (act === 'enable') { await api.sched.enable(id, e.target.checked); loadSchedules(); return; }
+  if (act === 'run') { api.sched.runNow(id); return; }
+  if (act === 'delete') {
+    if (confirm(`Delete the schedule “${it.name || 'Schedule'}”?\nThe videos themselves are not touched.`)) {
+      const r = await api.sched.remove(id); if (r && r.msg) toast(r.msg); loadSchedules();
+    }
+    return;
+  }
+  editSchedule(it);
+});
+
+// ---- one schedule ----
+function editSchedule(it) {
+  seItem = it ? JSON.parse(JSON.stringify(it)) : { name: '', videos: [], times: [], ends: {}, repeat: 'daily', date: '', days: [], after: 'resume', enabled: true };
+  if (!seItem.ends) seItem.ends = {};
+  $('#seUntil').value = '';
+  seItem.ui = seItem.repeat === 'date' && SCHED && seItem.date === SCHED.today ? 'today' : seItem.repeat;
+  if (!seItem.date && SCHED) seItem.date = SCHED.today;
+  $('#schedTitle').textContent = it ? 'Edit schedule' : 'New schedule';
+  $('#schedListView').hidden = true; $('#schedEditView').hidden = false;
+  $('#seName').value = seItem.name || '';
+  $('#seEnabled').checked = seItem.enabled !== false;
+  $('#seSearch').value = ''; $('#seResults').hidden = true; $('#seYt').value = '';
+  $('#seDate').value = seItem.date || '';
+  fillSchedPlaylists(); fillSchedLiveChannels(); renderEditor();
+  const d = $('#schedModal .dialog'); if (!d.dataset.moved) openModal('#schedModal');   // taller now: centred again
+  setTimeout(() => $('#seName').focus(), 30);
+}
+function renderEditor() {
+  const it = seItem; if (!it) return;
+  $('#seSongs').innerHTML = it.videos.length ? it.videos.map((s, i) => { const w = seWhere(s); return `<div class="row se-song" data-i="${i}">
+      <span class="num">${i + 1}</span>
+      <div class="t"><div>${esc(s.name || String(s.path).split(/[\\/]/).pop())}</div><div class="sub"><span class="se-where ${w[0]}">${esc(w[1])}</span>${w[2] ? ' ' + esc(w[2]) : ''}</div></div>
+      <button class="icon-btn" data-act="up" title="Play it earlier" ${i === 0 ? 'disabled' : ''}>${icon('up')}</button>
+      <button class="icon-btn se-down" data-act="down" title="Play it later" ${i === it.videos.length - 1 ? 'disabled' : ''}>${icon('up')}</button>
+      <button class="icon-btn" data-act="rm" title="Take it out">${icon('x')}</button>
+    </div>`; }).join('') : '<div class="empty small">Nothing yet — search the library below, add files, a playlist, the playing video or a YouTube link.</div>';
+  it.times.sort();
+  // each time with its end ("until", optional); a YouTube live needs one: a time without it is outlined in amber
+  const ends = it.ends || {};
+  const hasLive = it.videos.some(s => liveLinkOf(s.path));
+  $('#seTimes').innerHTML = it.times.length ? it.times.map(t => `<span class="se-chip${hasLive && !ends[t] ? ' warn' : ''}" title="${ends[t] ? `From ${esc(t)} until ${esc(ends[t])}` : hasLive ? 'A YouTube live needs an end time: take this time out and add it again with “until”' : ''}">${esc(t)}${ends[t] ? ` – ${esc(ends[t])}` : ''}<button data-t="${esc(t)}" title="Take this time out">${icon('x')}</button></span>`).join('')
+    : '<span class="sub">No time yet — choose one below and press “Add this time”.</span>';
+  $('#seRepeat').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.r === it.ui));
+  $('#seDateRow').hidden = it.ui !== 'date';
+  $('#seDays').hidden = it.ui !== 'days';
+  $('#seDays').querySelectorAll('button').forEach(b => b.classList.toggle('on', it.days.includes(+b.dataset.d)));
+  $('#seAfter').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.a === (it.after || 'resume')));
+  $('#seNote').textContent = `At its time what is playing fades out (fade-out length ${S.fadeLen} s), the scheduled videos play on the video screen — shown in amber in the queue — and each leaves the queue when it has played. A picture shows for its “Show for” time. Then what you choose here.`;
+}
+// the YouTube live channels of Settings › YouTube (the list is hidden while there are none)
+function fillSchedLiveChannels() {
+  const sel = $('#seLiveCh');
+  const list = S.ytChannels || [];
+  sel.hidden = !list.length;
+  sel.innerHTML = '<option value="">Add a YouTube live channel…</option>' + list.map(c => `<option value="${esc(c.url)}">${esc(c.name || channelLabel(c.url))}</option>`).join('');
+}
+$('#seLiveCh').addEventListener('change', (e) => {
+  const url = e.target.value; e.target.value = ''; if (!url) return;
+  const name = channelName(url);
+  seAdd([{ path: url, name: `${name} — live`, sub: 'YouTube live' }]).then(() =>
+    toast(`Added “${name}” — it plays what the channel streams live at the scheduled time. Give each time an end time (“until”)`));
+});
+async function fillSchedPlaylists() {
+  const items = await api.playlists.list().catch(() => []);
+  $('#sePlaylist').innerHTML = '<option value="">Add a playlist…</option>' + items.map(p => `<option value="${esc(p.name)}">${esc(p.name)}${p.count !== undefined ? ` (${p.count})` : ''}</option>`).join('');
+}
+// add videos; ones on a network / USB drive are marked (they are copied to this computer when the schedule is saved)
+async function seAdd(list) {
+  const it = seItem;
+  const add = list.filter(s => s && s.path).map(s => ({ path: s.path, name: s.name || '', sub: s.sub || '' }));
+  if (!add.length || !it) return;
+  const where = await api.sched.whereOf(add.map(s => s.path)).catch(() => []);
+  add.forEach((s, i) => { if (where[i] === 'remote') s.remote = true; });
+  if (seItem !== it) return;
+  it.videos.push(...add);
+  renderEditor();
+  toast(add.length === 1 ? `Added “${add[0].name || 'video'}”` : `Added ${add.length} items`);
+}
+// a queue / library item → a schedule item (YouTube by its watch link, a live channel by its live page)
+function seOf(t) {
+  if (isChannel(t)) return { path: t.liveCh, name: `${t.name} — live`, sub: 'YouTube live' };
+  if (isYT(t) && t.ch) return { path: t.ch, name: `${channelName(t.ch)} — live`, sub: 'YouTube live' };
+  if (isYT(t)) return { path: ytWatch(ytIdOf(t)), name: t.name, sub: 'YouTube' };
+  return { path: t.path, name: t.name, sub: (t.rootName || '') + (t.rel ? ' › ' + relShow(t) : '') };
+}
+// where a schedule item plays from: [badge class, badge text, more]
+function seWhere(s) {
+  const parent = (p) => String(p).split(/[\\/]/).slice(-2, -1)[0] || '';
+  if (liveLinkOf(s.path)) return ['yt', 'YouTube live', '· what the channel streams live at the time — needs the internet'];
+  if (seYtId(s.path)) return ['yt', 'YouTube', '· streamed, needs the internet'];
+  if (s.where === 'gone') return ['gone', 'Not found', '· ' + s.path];
+  if (s.where === 'wait') return ['wait', 'Waiting to be copied to this computer', '· is the drive connected? (' + parent(s.path) + ')'];
+  if (s.remote) return ['wait', 'Copied to this computer when you save', '· from a network / USB drive › ' + parent(s.path)];
+  if (s.from) return ['here', 'On this computer', '· copied from › ' + parent(s.from)];
+  return ['here', 'On this computer', s.sub ? '· ' + s.sub : ''];
+}
+$('#seFiles').onclick = async () => {
+  const it = seItem;
+  const files = await api.sched.pickFiles().catch(() => []);
+  if (!files.length || seItem !== it) return;
+  seAdd(files.map(p => ({ path: p, name: p.split(/[\\/]/).pop().replace(/\.[^.]+$/, '') })));
+};
+// search the library — names that start with the words come first, as in the search list
+const seSearch = debounce(() => {
+  const term = $('#seSearch').value.trim().toLowerCase();
+  const box = $('#seResults');
+  if (!term) { box.hidden = true; box.innerHTML = ''; return; }
+  const terms = term.split(/\s+/).filter(Boolean), out = [];
+  for (const f of S.folders) {
+    if (!f.enabled) continue;
+    for (const t of f.tracks || []) { const h = (t.name + ' ' + (t.rootName || '') + ' ' + (t.rel || '') + ' ' + (t.ext || '')).toLowerCase(); if (terms.every(w => h.includes(w))) out.push(t); }
+  }
+  const ranked = rankResults(out, terms).slice(0, 40);
+  box.hidden = false;
+  box.innerHTML = ranked.length ? ranked.map((t, i) => `<div class="row se-res" data-i="${i}" title="Add it"><span class="plus">${icon('plus')}</span><div class="t"><div>${esc(t.name)}</div><div class="sub">${esc(t.rootName || '')}${t.rel ? ' › ' + esc(relShow(t)) : ''}</div></div></div>`).join('')
+    + (out.length > 40 ? `<div class="sub se-more">${out.length - 40} more — type more of the name</div>` : '')
+    : '<div class="sub se-more">Nothing matches</div>';
+  box._list = ranked;
+}, 150);
+$('#seSearch').addEventListener('input', seSearch);
+$('#seResults').addEventListener('click', (e) => {
+  const r = e.target.closest('.se-res'); if (!r) return;
+  const t = $('#seResults')._list[+r.dataset.i];
+  if (t) seAdd([seOf(t)]);
+});
+$('#sePlaylist').addEventListener('change', async (e) => {
+  const name = e.target.value; e.target.value = ''; if (!name) return;
+  const r = await api.playlists.load(name).catch(() => null);
+  if (r && r.tracks) seAdd(r.tracks.map(seOf));      // (a live channel stays its live page)
+});
+$('#sePlaying').onclick = () => {
+  const t = S.queue[S.current];
+  if (!t || t.sched || !player.src) { toast('Nothing is playing'); return; }
+  seAdd([seOf(t)]);
+};
+$('#seYtAdd').onclick = async () => {
+  const text = $('#seYt').value.trim(); if (!text) return;
+  const b = $('#seYtAdd');
+  // a channel's live page: what the channel streams live at the scheduled time (it need not be live now)
+  const live = liveLinkOf(text);
+  if (live) {
+    b.disabled = true; b.textContent = 'Reading…';
+    const r = await api.youtube.liveNow(live).catch(e => ({ error: String(e?.message || e) }));
+    b.disabled = false; b.textContent = 'Add';
+    const who = (r && r.channel) || channelName(live);
+    await seAdd([{ path: live, name: `${who} — live`, sub: 'YouTube live' }]);
+    $('#seYt').value = '';
+    toast(r && r.live ? `“${who}” is live now${r.title ? ` (“${r.title}”)` : ''} — give each time an end time (“until”)`
+      : `Added “${who}” — not live now (${r && r.upcoming ? 'a live stream is coming' : (r && r.error) || 'not live'}); it plays what is live at the scheduled time. Give each time an end time (“until”)`);
+    return;
+  }
+  b.disabled = true; b.textContent = 'Reading…';
+  const r = await api.youtube.resolve(text).catch(e => ({ error: String(e?.message || e) }));
+  b.disabled = false; b.textContent = 'Add';
+  const items = (r && r.items) || [];
+  if (!items.length) { toast((r && r.error) || 'That doesn’t look like a YouTube link'); return; }
+  const add = items.map(v => {
+    rememberYT(v);
+    return v.ch ? { path: v.ch, name: `${channelName(v.ch)} — live`, sub: 'YouTube live' } : { path: ytWatch(v.id), name: v.title || 'YouTube video', sub: 'YouTube' + (v.author ? ' · ' + v.author : '') };
+  });
+  $('#seYt').value = '';
+  seAdd(add);
+};
+$('#seYt').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#seYtAdd').click(); } });
+$('#seSongs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]'), row = e.target.closest('[data-i]'); if (!b || !row) return;
+  const i = +row.dataset.i, s = seItem.videos;
+  if (b.dataset.act === 'rm') s.splice(i, 1);
+  if (b.dataset.act === 'up' && i > 0) [s[i - 1], s[i]] = [s[i], s[i - 1]];
+  if (b.dataset.act === 'down' && i < s.length - 1) [s[i + 1], s[i]] = [s[i], s[i + 1]];
+  renderEditor();
+});
+$('#seTimeAdd').onclick = () => {
+  const t = $('#seTime').value, u = $('#seUntil').value;
+  if (!/^\d{2}:\d{2}$/.test(t)) { toast('Choose a time'); return; }
+  if (u && u === t) { toast('The end time is the same as the start'); return; }
+  if (!seItem.times.includes(t)) seItem.times.push(t);
+  seItem.ends = { ...(seItem.ends || {}) };
+  if (u) seItem.ends[t] = u; else delete seItem.ends[t];
+  $('#seUntil').value = '';
+  renderEditor();
+};
+$('#seTimes').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-t]'); if (!b) return;
+  seItem.times = seItem.times.filter(t => t !== b.dataset.t);
+  if (seItem.ends) delete seItem.ends[b.dataset.t];      // (its end goes with it)
+  renderEditor();
+});
+$('#seRepeat').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-r]'); if (!b) return;
+  seItem.ui = b.dataset.r;
+  if (seItem.ui === 'days' && !seItem.days.length) seItem.days = [0, 1, 2, 3, 4, 5, 6];
+  renderEditor();
+});
+$('#seDays').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-d]'); if (!b) return;
+  const d = +b.dataset.d;
+  seItem.days = seItem.days.includes(d) ? seItem.days.filter(x => x !== d) : [...seItem.days, d];
+  renderEditor();
+});
+$('#seDate').addEventListener('change', (e) => { seItem.date = e.target.value; });
+$('#seAfter').addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b) { seItem.after = b.dataset.a; renderEditor(); } });
+$('#seCancel').onclick = () => showSchedList();
+$('#seSave').onclick = async () => {
+  const it = seItem; if (!it) return;
+  const item = {
+    id: it.id, name: $('#seName').value.trim(), videos: it.videos.map(s => ({ path: s.path, name: s.name, ...(s.from ? { from: s.from } : {}) })), times: it.times,
+    ends: Object.fromEntries(Object.entries(it.ends || {}).filter(([t]) => it.times.includes(t))),
+    repeat: it.ui === 'today' ? 'date' : it.ui, date: it.ui === 'today' ? (SCHED ? SCHED.today : '') : $('#seDate').value,
+    days: it.days, after: it.after || 'resume', enabled: $('#seEnabled').checked,
+  };
+  const r = await api.sched.save(item).catch(e => ({ ok: false, error: String(e?.message || e) }));
+  if (!r || !r.ok) { toast((r && r.error) || 'Could not save the schedule'); return; }
+  toast(r.msg);
+  showSchedList(); loadSchedules();
+};
+
+// ---- Settings › Scheduler ----
+async function loadSchedSettings() {
+  const r = await api.sched.list().catch(() => null);
+  if (!r || !r.ok) return;
+  SCHED = r;
+  $('#setSchedOn').checked = !!r.on;
+  const items = r.items || [];
+  const next = items.filter(i => i.enabled && i.next && !i.done).sort((a, b) => (a.next.date + a.next.time).localeCompare(b.next.date + b.next.time))[0];
+  $('#setSchedSum').innerHTML = !items.length ? 'No schedules yet.'
+    : `${items.length} schedule${items.length === 1 ? '' : 's'}` + (!r.on ? ' · <b>all off</b>'
+      : next ? ` · next: <b>${esc(next.next.today ? 'today ' + next.next.time : whenText(next.next))}</b> “${esc(next.name || (next.videos[0] && next.videos[0].name) || 'Schedule')}”` : '');
+  const c = r.copies || {};
+  const mb = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+  $('#setSchedFolder').textContent = 'Copied to this computer: ' + (r.folder || '') +
+    (c.count ? `  ·  ${c.count} cop${c.count === 1 ? 'y' : 'ies'} (${mb(c.bytes)})` : '') +
+    (r.waiting ? `  ·  ${r.waiting} waiting to be copied (drive not connected?)` : '');
+}
+$('#setSchedOn').addEventListener('change', async (e) => { const r = await api.sched.setOn(e.target.checked); if (r && r.msg) toast(r.msg); loadSchedSettings(); });
+const schedFromSettings = async (add) => {
+  if (settingsWin && !settingsWin.closed) settingsWin.close();
+  window.focus();
+  openScheduler();
+  if (add) { const r = await api.sched.list().catch(() => null); if (r && r.ok) { SCHED = r; renderSchedules(); } editSchedule(null); }
+};
+$('#setSchedOpen').onclick = () => schedFromSettings(false);
+$('#setSchedAdd').onclick = () => schedFromSettings(true);
+$('#setSchedFolderOpen').onclick = () => api.sched.openFolder();
 
 // ================= SETTINGS =================
 $('#settingsBtn').onclick = () => openSettings();
@@ -2601,24 +3350,31 @@ $('#betweenSel').addEventListener('change', async (e) => {
   if (S.between === 'logo' && !S.logo) { const u = await api.pickImage(); if (u) S.logo = u; else { S.between = 'black'; e.target.value = 'black'; } }
   showLogoName(); pushOutSettings();
 });
-$('#logoBtn').onclick = async () => { const u = await api.pickImage(); if (u) { S.logo = u; showLogoName(); pushOutSettings(); } };
-$('#logoClear').onclick = () => { S.logo = ''; S.between = 'black'; $('#betweenSel').value = 'black'; showLogoName(); pushOutSettings(); };
+$('#logoBtn').onclick = async () => { const u = await api.pickImage(); if (u) { S.logo = u; showLogoName(); pushOutSettings(); showDefPic(); if (S.pic) sendFade('pic'); } };
+$('#logoClear').onclick = () => { S.logo = ''; S.between = 'black'; $('#betweenSel').value = 'black'; showLogoName(); pushOutSettings(); showDefPic(); if (S.pic) sendFade('pic'); };
 $('#fitSel').addEventListener('change', (e) => { S.fit = e.target.value; pushOutSettings(); });
 $('#keepOnTop').addEventListener('change', (e) => { S.keepOnTop = e.target.checked; pushOutSettings(); });
-// Cut or Fade when going from the preview to the program
+// Cut or Fade when going from the preview to the program; the fade time is chosen under CUT / FADE (Studio) or in Settings
+const FADE_TIMES = [0.3, 0.5, 0.8, 1, 1.5, 2, 3];
+const fadeTimeText = (t) => (t < 1 ? `${Math.round(t * 1000)} ms` : `${t} s`);
+$('#transSel').innerHTML = '<option value="cut">Cut — instant</option>' + FADE_TIMES.map(t => `<option value="fade:${t}">Fade — ${fadeTimeText(t)}</option>`).join('');
+$('#tkDur').innerHTML = FADE_TIMES.map(t => `<option value="${t}">${fadeTimeText(t)}</option>`).join('');
 function setTransition(type, dur, notify) {
   S.transition = type === 'fade' ? 'fade' : 'cut';
-  if (dur) S.fadeDur = +dur;
+  if (dur && FADE_TIMES.includes(+dur)) S.fadeDur = +dur;
+  $('#tkDur').value = String(S.fadeDur);
+  $('#tkDur').classList.toggle('off', S.transition === 'cut');
   $('#cutBtn').classList.toggle('on', S.transition === 'cut');
   $('#mixBtn').classList.toggle('on', S.transition === 'fade');
   $('#transSel').value = S.transition === 'cut' ? 'cut' : `fade:${S.fadeDur}`;
   if (!$('#transSel').value) $('#transSel').value = 'fade:1';
   pushOutSettings();
-  if (notify) toast(S.transition === 'cut' ? 'Transition: Cut (instant)' : `Transition: Fade (${S.fadeDur} s)`);
+  if (notify) toast(S.transition === 'cut' ? 'Transition: Cut (instant)' : `Transition: Fade (${fadeTimeText(S.fadeDur)})`);
 }
 $('#cutBtn').onclick = () => setTransition('cut', 0, true);
 $('#mixBtn').onclick = () => setTransition('fade', 0, true);
 $('#transSel').addEventListener('change', (e) => { const [t, d] = e.target.value.split(':'); setTransition(t, d, true); });
+$('#tkDur').addEventListener('change', (e) => { setTransition('fade', e.target.value, true); e.target.blur(); save(); });
 // pictures
 function updateImageSecsNote() {
   const sel = $('#imageSecs');
@@ -2666,7 +3422,7 @@ const SHORTCUTS = [
     ['[ / ]', 'Slower / faster'], ['\\', 'Normal speed'], ['Z', 'Sleep timer (off → 15 → 30 → 60 min → after this video)'], ['F', 'Favourite the playing video'], ['C', 'Change how times are shown'],
   ]],
   ['Video screen', [
-    ['0 or W', 'Play in a window'], ['1 – 9', 'Play full screen on Screen 1 – 9'], ['B', 'Black screen on / off (sound keeps playing)'],
+    ['0 or W', 'Play in a window'], ['1 – 9', 'Play full screen on Screen 1 – 9'], ['Hold B', 'Fade to black (FTB) — press B again to bring the picture back'], ['Hold I', 'Fade to the default picture (PIC) — press I again to go back'],
     ['Esc', 'Move the video from full screen into a window (also ends full screen of the video window)'], ['O', 'Next sound output'], [`${MOD} + Shift + M`, 'Mouse on the screen: locked / pass-through'],
     [`${MOD} + Shift + F`, 'Video size: fit → fill → stretch'], [`${MOD} + Shift + P`, 'Picture size: fit → fill → stretch → original → original (shrink)'],
     [`${MOD} + Shift + G`, 'Behind pictures: black → white → blurred picture'], ['Shift + S', 'Size of the picture in the preview'],
@@ -2688,7 +3444,7 @@ const SHORTCUTS = [
   ]],
   ['Anywhere (even when the app is in the background)', [
     [`${MOD} + ${ALT} + Space`, 'Play / pause'], [`${MOD} + ${ALT} + → / ←`, 'Next / previous'], [`${MOD} + ${ALT} + ↑ / ↓`, 'Volume'],
-    [`${MOD} + ${ALT} + T`, 'TAKE'], [`${MOD} + ${ALT} + B`, 'Black screen'], [`${MOD} + ${ALT} + W`, 'Video into a window'], ['Media keys', 'Play-pause / previous / next'],
+    [`${MOD} + ${ALT} + T`, 'TAKE'], [`${MOD} + ${ALT} + B`, 'Fade to black on / off (at once, no hold)'], [`${MOD} + ${ALT} + W`, 'Video into a window'], ['Media keys', 'Play-pause / previous / next'],
   ]],
 ];
 function buildKeysTable() {
@@ -2850,7 +3606,8 @@ function handleKey(e) {
   switch (letter) {
     case 'm': S.muted = !S.muted; applyVolume(); save(); toast(S.muted ? 'Muted' : 'Sound on'); break;
     case 'l': cycleLoop(); break;
-    case 'b': setBlack(!S.black); break;
+    case 'b': if (!e.repeat) ftbStart('black'); break;   // hold B: fade to black (a press brings it back)
+    case 'i': if (!e.repeat) ftbStart('pic'); break;     // hold I: fade to the default picture
     case 'p': togglePreviewPlay(); break;
     case 't': take(); break;
     case 'q': setTransition(S.transition === 'cut' ? 'fade' : 'cut', 0, true); break;
@@ -2878,9 +3635,10 @@ function showShortcuts() {
 }
 document.addEventListener('keydown', handleKey);
 // global shortcuts from the main process
-api.onCommand((cmd) => {
-  ({ toggle: togglePlay, next: () => next(false), prev, volUp: () => changeVolume(5), volDown: () => changeVolume(-5),
-     black: () => setBlack(!S.black), toWindow, take })[cmd]?.();
+api.onCommand((cmd, arg) => {
+  const f = ({ toggle: togglePlay, next: () => next(false), prev, volUp: () => changeVolume(5), volDown: () => changeVolume(-5),
+     black: () => setBlack(!S.black), toWindow, take })[cmd];
+  if (f) f(); else remoteCommand(cmd, arg);      // Stream Deck / phone commands (see REMOTE CONTROL)
 });
 
 // ================= FAVOURITES & HISTORY =================
@@ -3273,8 +4031,358 @@ api.onOpenFiles?.(async (tracks) => {
   if (!tracks?.length) return;
   const at = S.current >= 0 ? S.current + 1 : S.queue.length;
   const list = addToQueue(tracks, at, true);
-  playIndex(S.queue.indexOf(list[0]));
+  if (list[0] && !(list[0] === S.queue[S.current] && player.src)) playIndex(S.queue.indexOf(list[0]));
 });
+
+// ================= REMOTE CONTROL (Stream Deck / phone / tablet) =================
+// As in BK Audio Player: remote.js (main process) serves the Stream Deck links and the phone / tablet page
+// (remote-ui/). This window answers: its state is pushed live to the phones (remoteState), the page asks for
+// lists and actions (remoteHandlers), and the Stream Deck's simple commands come in through api.onCommand.
+let remoteOn = false, remotePushTimer = null, remotePushAt = 0, lastRemoteJSON = '', remotePlVer = 0;
+// toast() and saveNow() call this, also before this part of the file has run: the "on" flag lives on the function
+function remoteNotify(msg) {
+  if (!remoteNotify.on) return;
+  if (msg) { remoteNotify.last = String(msg); api.remote.toast(remoteNotify.last); }   // phones show the player's messages too
+  pushRemoteState(true);
+}
+const rIds = new WeakMap(); let rIdN = 0;     // queue entries get a number the phone can refer to
+const entryId = (t) => { if (!rIds.has(t)) rIds.set(t, ++rIdN); return rIds.get(t); };
+const entryIndex = (id) => S.queue.findIndex(t => rIds.get(t) === +id);
+const plainSub = (t) => (isChannel(t) ? 'YouTube · live channel' : isDL(t) ? 'Downloading from YouTube…'
+  : isYT(t) ? 'YouTube' + (t.live ? ' · live' : '') + (t.rel ? ' · ' + t.rel : '') : (t.rootName || '') + (t.rel ? ' › ' + relShow(t) : ''));
+const rTrack = (t, extra) => ({ path: t.path, name: t.name || 'Video', sub: plainSub(t), dur: isPic(t) || t.live || isChannel(t) ? 0 : durations.get(t.path) || 0,
+  pic: isPic(t), yt: isYT(t) || isDL(t), live: !!t.live || isChannel(t), fav: isFav(t), ...extra });
+// the queue's "version": the phone fetches the list again when it changes
+function queueSig() { let h = S.queue.length; for (const t of S.queue) h = (h * 31 + entryId(t)) >>> 0; return h; }
+function remoteState() {
+  const t = S.queue[S.current], nx = upNext();
+  const live = !!(t && t.live), d = player.duration;
+  const pi = pvT && !pvT._lib ? S.queue.indexOf(pvT) : -1;
+  return {
+    title: t ? t.name : '', folder: t ? plainSub(t) : '', pic: isPic(t),
+    playing: !player.paused, position: player.currentTime || 0, duration: !live && player.src && isFinite(d) && d > 0 ? d : 0, live,
+    volume: S.volume, muted: S.muted, loop: S.loopMode, shuffle: S.shuffle, auto: S.autoAdvance,
+    removePlayed: !!S.removePlayed, clearEnd: !!S.clearEnd, speed: S.speed, fadeLen: S.fadeLen,
+    sleep: !S.sleep ? null : S.sleep.mode === 'end' ? 'end' : Math.max(0, Math.round((S.sleep.until - Date.now()) / 1000)),
+    fav: isFav(t),
+    // video screen / Studio
+    black: !!S.black, pic: !!S.pic, hasPic: true, transition: S.transition, fadeDur: S.fadeDur, trans: S.transition === 'cut' ? 'cut' : `fade:${S.fadeDur}`, ui: S.ui,
+    playOn: outStatus.mode === 'screen' ? 's' + outStatus.n : 'window', shown: !!outStatus.visible,
+    screens: displaysList.map(x => ({ n: x.n, label: x.label, primary: !!x.primary })),
+    preview: pvT ? { name: pvT.name, where: pvT._lib ? 'library' : pi === nx ? 'next' : pi >= 0 ? `#${pi + 1}` : '' } : null,
+    out: $('#outputSelect')?.selectedOptions[0]?.textContent || 'System default',
+    queue: S.queue.length, index: S.current, currentId: t ? entryId(t) : 0, next: nx >= 0 && nx !== S.current && S.queue[nx] ? S.queue[nx].name : '',
+    qv: queueSig(), pv: remotePlVer, version: upd?.current || '',
+  };
+}
+// send soon (now = within 60 ms, otherwise within ~1 s); only when something changed
+function pushRemoteState(now) {
+  if (!remoteOn) return;
+  const due = Date.now() + (now ? 60 : 900);
+  if (remotePushTimer && remotePushAt <= due) return;
+  clearTimeout(remotePushTimer);
+  remotePushAt = due;
+  remotePushTimer = setTimeout(() => {
+    remotePushTimer = null;
+    let s; try { s = remoteState(); } catch { return; }
+    const json = JSON.stringify(s);
+    if (json === lastRemoteJSON) return;
+    lastRemoteJSON = json; api.remote.state(s);
+  }, Math.max(0, due - Date.now()));
+}
+setInterval(() => pushRemoteState(false), 1000);   // position, sleep timer, changes made on the PC
+for (const ev of ['play', 'pause', 'advanced']) player.addEventListener(ev, () => pushRemoteState(true));
+// the preview cue (Studio): the next / previous queue item in the preview
+function movePreview(dir) {
+  if (!S.queue.length) { toast('The queue is empty'); return; }
+  const i = pvT && !pvT._lib ? S.queue.indexOf(pvT) : -1;
+  const j = i >= 0 ? i + dir : (dir > 0 ? 0 : S.queue.length - 1);
+  if (j < 0 || j >= S.queue.length) { toast(dir > 0 ? 'The preview is at the end of the queue' : 'The preview is at the top of the queue'); return; }
+  previewQueue(j);
+  toast(`Preview: ${S.queue[j].name}`);
+}
+// Stream Deck commands (remote.js COMMANDS) and the phone's buttons
+const REMOTE_COMMANDS = {
+  playpause: () => togglePlay(), play: () => { if (player.paused) togglePlay(); }, pause: () => { if (!player.paused) player.pause(); },
+  next: () => next(false), prev: () => prev(), stop: () => { stop(); toast('Stopped'); }, fade: () => fadeOut(),
+  volup: () => changeVolume(5), voldown: () => changeVolume(-5),
+  mute: () => { S.muted = !S.muted; applyVolume(); save(); toast(S.muted ? 'Muted' : 'Sound on'); },
+  shuffle: () => { setShuffle(!S.shuffle); toast(S.shuffle ? 'Shuffle: on' : 'Shuffle: off'); }, loop: () => cycleLoop(),
+  stopeach: () => setAuto(!S.autoAdvance, true), auto: () => setAuto(!S.autoAdvance, true),
+  volume: (v) => { if (isFinite(v)) { S.volume = clamp(Math.round(v), 0, 100); S.muted = false; applyVolume(); save(); } },
+  seek: (s) => { if (isFinite(s) && player.src && !playingLive() && isFinite(player.duration)) player.currentTime = clamp(+s, 0, Math.max(0, player.duration - 0.5)); },
+  jump: (s) => { if (isFinite(s) && player.src && !playingLive() && isFinite(player.duration)) player.currentTime = clamp(player.currentTime + +s, 0, Math.max(0, player.duration - 0.5)); },
+  take: () => take(), black: () => setBlack(!S.black), picture: () => setPic(!S.pic),
+  cut: () => setTransition('cut', 0, true), fadeon: () => setTransition('fade', 0, true),
+  towindow: () => toWindow(),
+  screen: (n) => { if (Number.isInteger(+n) && +n >= 0) screenKey(+n); else toast('Screen: add ?n=0 (window) or ?n=1, 2… to the link'); },
+  preview: (d) => movePreview(d === 'prev' ? -1 : 1),
+};
+function remoteCommand(cmd, arg) {
+  if (Object.prototype.hasOwnProperty.call(REMOTE_COMMANDS, cmd)) REMOTE_COMMANDS[cmd](arg);
+  pushRemoteState(true);
+}
+// a video by its path: from the library, favourites / history, YouTube live channels, YouTube, or read from the disk
+function remoteLibTrack(p) {
+  for (const f of S.folders) { const t = f.tracks.find(x => x.path === p); if (t) return t; }
+  const c = (S.ytChannels || []).find(x => x.url === p); if (c) return channelTrack(c);
+  const k = (x) => x && x.path === p;
+  return S.favs.find(k) || S.recent.map(r => r.track).find(k) || Object.values(S.counts).map(x => x.track).find(k) || null;
+}
+async function remoteTracksFor(paths) {
+  const list = (Array.isArray(paths) ? paths : []).slice(0, 5000).map(String);
+  const found = new Map(), missing = [];
+  for (const p of list) {
+    let t = remoteLibTrack(p);
+    if (!t && /^youtube:[\w-]{11}$/.test(p)) { const id = p.slice(8), m = S.ytMeta[id] || {}; t = ytTrack({ id, title: m.title, author: m.author }); }
+    if (t) found.set(p, t); else if (!/^(youtube|ytdl):/.test(p)) missing.push(p);
+  }
+  if (missing.length) { try { for (const t of await api.tracksFromPaths(missing)) found.set(t.path, t); } catch {} }
+  return list.map(p => found.get(p)).filter(Boolean);
+}
+function remoteSearch(q, limit) {
+  const terms = String(q || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return { total: 0, items: [] };
+  const out = [];
+  for (const f of S.folders) {
+    if (!f.enabled) continue;
+    for (const t of f.tracks) {
+      const hay = (t.name + ' ' + t.rel + ' ' + t.rootName + ' ' + t.ext + (isPic(t) ? ' picture' : ' video')).toLowerCase();
+      if (terms.every(w => hay.includes(w))) out.push(t);
+    }
+  }
+  const ranked = rankResults(out, terms);
+  return { total: ranked.length, items: ranked.slice(0, limit).map(t => rTrack(t)) };
+}
+const gone = () => ({ ok: false, error: 'That video is no longer in the queue' });
+const said = (fallback = '') => ({ ok: true, msg: remoteNotify.last || fallback });
+const optionsOf = (sel) => [...($(sel)?.options || [])].map(o => ({ value: o.value, label: o.textContent }));
+const remoteHandlers = {
+  // ---- playback
+  cmd: ({ name, arg }) => { remoteNotify.last = ''; remoteCommand(String(name), arg); return said(); },
+  set: async ({ what, value }) => {
+    remoteNotify.last = '';
+    const has = (sel) => optionsOf(sel).some(o => o.value === String(value));
+    switch (what) {
+      case 'loop': setLoop(['off', 'all', 'one'].includes(value) ? value : 'off'); toast(S.loopMode === 'off' ? 'Loop: off' : `Loop ${S.loopMode}: on`); break;
+      case 'shuffle': setShuffle(!!value); toast(S.shuffle ? 'Shuffle: on' : 'Shuffle: off'); break;
+      case 'auto': setAuto(!!value, true); break;
+      case 'removePlayed': setRemovePlayed(!!value, true); break;
+      case 'clearEnd': setClearEnd(!!value, true); break;
+      case 'speed': if (has('#speedSel')) setSpeed(value); break;
+      case 'sleep': if (has('#sleepSel')) { setSleep(String(value)); if (String(value) === '0') toast('Sleep timer: off'); } break;
+      case 'muted': S.muted = !!value; applyVolume(); save(); break;
+      case 'black': setBlack(!!value); break;
+      case 'pic': setPic(!!value); break;
+      case 'trans': if (has('#transSel')) { const [tr, d] = String(value).split(':'); setTransition(tr, d, true); } break;
+      case 'fadeLen': if (has('#fadeLen')) { S.fadeLen = +value; $('#fadeLen').value = String(S.fadeLen); save(); toast(`Fade-out length: ${S.fadeLen} s`); } break;
+      case 'playOn':
+        if (value !== 'window' && !displaysList.some(x => 's' + x.n === value)) return { ok: false, error: 'That screen is not connected' };
+        await choosePlayOn(value); break;
+      default: return { ok: false, error: 'unknown setting' };
+    }
+    return said();
+  },
+  options: () => ({ ok: true, speeds: optionsOf('#speedSel'), sleeps: optionsOf('#sleepSel'), transitions: optionsOf('#transSel'), fadeLens: optionsOf('#fadeLen') }),
+  // ---- queue
+  queue: () => ({ ok: true, version: queueSig(), current: S.current, items: S.queue.map(t => rTrack(t, { id: entryId(t) })) }),
+  playAt: ({ id }) => { const i = entryIndex(id); if (i < 0) return gone(); playFromQueue(i); return { ok: true }; },
+  previewAt: ({ id }) => { const i = entryIndex(id); if (i < 0) return gone(); previewQueue(i); return { ok: true, msg: `In the preview: “${S.queue[i].name}”` }; },
+  nextAt: ({ id }) => {
+    const i = entryIndex(id); if (i < 0) return gone();
+    if (i === S.current) return { ok: false, error: 'That video is playing now' };
+    const t = S.queue[i]; moveEntries([t], nextSlot()); return { ok: true, msg: `“${t.name}” plays next` };
+  },
+  removeAt: ({ id }) => { const i = entryIndex(id); if (i < 0) return gone(); const n = S.queue[i].name; removeFromQueue(i); return { ok: true, msg: `Removed “${n}”` }; },
+  moveAt: ({ id, to }) => {
+    const i = entryIndex(id); if (i < 0) return gone();
+    const at = { up: i - 1, down: i + 2, top: 0, bottom: S.queue.length }[to];
+    if (at === undefined || (to === 'up' && i === 0) || (to === 'down' && i === S.queue.length - 1)) return { ok: true };
+    moveEntries([S.queue[i]], at); return { ok: true };
+  },
+  clearQueue: () => { if (!S.queue.length) return { ok: true, msg: 'The queue is already empty' }; remoteNotify.last = ''; $('#clearBtn').click(); return said('Queue cleared'); },
+  // ---- library
+  search: ({ q, limit }) => ({ ok: true, ...remoteSearch(q, Math.min(+limit || 200, 500)) }),
+  folders: () => ({ ok: true, items: S.folders.map(f => ({ root: f.path, name: folderName(f.path), count: f.tracks.length, enabled: f.enabled, missing: !!f.missing, scanning: !!f.scanning })) }),
+  browse: ({ root, key = '' }) => {
+    key = String(key);
+    const f = S.folders.find(x => x.path === root);
+    const node = f && f.tree && (key ? findNode(f.tree, key) : f.tree);
+    if (!node) return { ok: false, error: 'Folder not found' };
+    return { ok: true, root, key, crumbs: [folderName(root), ...key.split('/').filter(Boolean)],
+      subs: kids(node).map(n => ({ name: n.name, key: n.key, count: n.count })),
+      videos: f.tracks.filter(t => relKey(t) === key).sort((a, b) => coll.compare(a.name, b.name)).slice(0, 3000).map(t => rTrack(t)) };
+  },
+  coll: ({ which }) => {
+    if (!['fav', 'recent', 'most', 'live'].includes(which)) return { ok: false, error: 'unknown list' };
+    const extra = (t) => which === 'most' ? { extra: `${S.counts[t.path]?.n || 0} plays` }
+      : which === 'recent' ? { extra: timeAgo(S.recent.find(r => r.track.path === t.path)?.ts || Date.now()) } : {};
+    return { ok: true, items: collTracks(which).slice(0, 500).map(t => rTrack(t, extra(t))) };
+  },
+  add: async ({ paths, how }) => {
+    const list = await remoteTracksFor(paths);
+    if (!list.length) return { ok: false, error: 'Video not found' };
+    remoteNotify.last = '';
+    if (how === 'play') addToQueue(list, S.current >= 0 ? S.current + 1 : S.queue.length, true, (added) => { if (added[0]) playIndex(S.queue.indexOf(added[0])); });
+    else if (how === 'next') addToQueue(list, nextSlot());
+    else addToQueue(list);
+    return said(how === 'play' ? `Playing “${list[0].name}”` : '');
+  },
+  addFolder: ({ root, key = '', how }) => {
+    const f = S.folders.find(x => x.path === root); if (!f) return { ok: false, error: 'Folder not found' };
+    return remoteHandlers.add({ paths: tracksIn(f, String(key)).map(t => t.path), how });
+  },
+  previewPath: async ({ path }) => { const [t] = await remoteTracksFor([path]); if (!t) return { ok: false, error: 'Video not found' }; previewLibrary(t); return { ok: true, msg: `In the preview: “${t.name}”` }; },
+  fav: async ({ path }) => { const [t] = await remoteTracksFor([path]); if (!t || isChannel(t) || isDL(t)) return { ok: false, error: 'Video not found' }; remoteNotify.last = ''; toggleFav(t); return said(); },
+  // ---- playlists
+  playlists: async () => ({ ok: true, items: (await api.playlists.list()).map(p => ({ name: p.name, count: p.count })) }),
+  playlistLoad: async ({ name, replace }) => {
+    const r = await api.playlists.load(String(name));
+    remoteNotify.last = ''; loadTracks(r.tracks, !!replace, r.missing, String(name)); return said();
+  },
+  playlistSave: async ({ name }) => {
+    name = String(name || '').trim();
+    if (!name) return { ok: false, error: 'Type a name for the playlist' };
+    if (!S.queue.length) return { ok: false, error: 'The queue is empty' };
+    // as Save in the Playlists window: a live broadcast from a channel is kept as the channel's live page
+    const names = {};
+    for (const t of S.queue) if (t.ch) names[t.ch] = channelName(t.ch);
+    await api.playlists.save(name, S.queue.map(t => t.ch || t.path), S.queue.map(t => (t.ch ? 0 : t.startAt || 0)),
+      S.queue.map(t => (t.imgDur === undefined ? null : t.imgDur)), S.queue.map(t => t.imgFit || ''), names);
+    remotePlVer++;
+    return { ok: true, msg: `Saved playlist “${name}”` };
+  },
+  // ---- YouTube links pasted on the phone: streamed, or downloaded (a live stream can only be streamed)
+  youtube: async ({ text, mode, where }) => {
+    const links = ytLinksIn(text).slice(0, 50);
+    if (!links.length) return { ok: false, error: 'That doesn’t look like a YouTube link' };
+    let at = where === 'next' ? (S.current >= 0 ? S.current + 1 : S.queue.length) : undefined;
+    let nStream = 0, nDl = 0, err = '';
+    for (const link of links) {
+      let r;
+      try { r = await api.youtube.resolve(link); } catch { r = null; }
+      const items = (r && !r.error && r.items) || [];
+      if (!items.length) { err = (r && r.error) || 'Could not read that link'; continue; }
+      if (mode === 'download' && !items.some(x => x.live)) {
+        await ytDownloadOne(link, { at, title: r.playlist || items[0].title });
+        if (at !== undefined) at++;
+        nDl += items.length;
+      } else {
+        items.forEach(rememberYT);
+        const list = addToQueue(items.map(ytTrack), at, true);
+        if (at !== undefined) at += list.length;
+        nStream += list.length;
+      }
+    }
+    if (!nStream && !nDl) return { ok: false, error: err || 'Could not read that link' };
+    save();
+    const n = (k) => `${k} video${k === 1 ? '' : 's'}`;
+    return { ok: true, msg: [nStream && `${n(nStream)} streaming`, nDl && `${n(nDl)} downloading`].filter(Boolean).join(' · ') + ' — added to the queue' };
+  },
+  // ---- sound output on the PC
+  devices: async () => { await refreshDevices(); return { ok: true, list: optionsOf('#outputSelect').map(o => ({ id: o.value, label: o.label })), out: S.outputDeviceId }; },
+  setDevice: async ({ id }) => {
+    if (!optionsOf('#outputSelect').some(o => o.value === String(id))) return { ok: false, error: 'That sound output is not connected' };
+    remoteNotify.last = ''; await setOutput(String(id)); return said();
+  },
+};
+api.remote.onRequest(async (id, name, params) => {
+  const h = Object.prototype.hasOwnProperty.call(remoteHandlers, name) ? remoteHandlers[name] : null;
+  let r;
+  try { r = h ? await h(params && typeof params === 'object' ? params : {}) : { ok: false, error: 'unknown request' }; } catch (e) { r = { ok: false, error: String(e?.message || e) }; }
+  api.remote.reply(id, r);
+  pushRemoteState(true);
+});
+// ---- Settings › Remote control: on / off, Wi-Fi, the key, the Stream Deck links and the phone's QR code.
+// The QR code is made by the app (nothing goes online); click it or "Bigger QR" for a large one. A PC can be on
+// several networks (Wi-Fi, cable, VPN, ZeroTier…): the phone link uses the one picked under "Network".
+let remoteSt = null, remoteBigQR = false;
+const qrCache = new Map();
+async function qrSvg(url) {
+  if (!qrCache.has(url)) { try { qrCache.set(url, await api.remote.qr(url)); } catch { return ''; } }
+  return qrCache.get(url);
+}
+const remoteNet = (st = remoteSt) => { const nets = st?.nets || []; return nets.find(n => n.ip === st.net) || nets[0] || null; };
+async function showRemote(st) {
+  remoteSt = st;
+  remoteOn = remoteNotify.on = !!st.on;
+  $('#remoteOn').checked = remoteOn;
+  $('#remoteLan').checked = !!st.lan;
+  $('#remoteKey').textContent = st.key || '';
+  const box = $('#remoteInfo');
+  box.hidden = !remoteOn;
+  if (remoteOn && st.urls) {
+    const link = (cmd) => st.urls[0].replace('/?k=', `/api/${cmd}?k=`);
+    const nets = st.nets || [], net = remoteNet(st);
+    let phone;
+    if (!st.lan) phone = `<div class="rl sub">Tick “Allow phones and tablets on the same Wi-Fi” to control the player from a phone.</div>`;
+    else if (!net) phone = `<div class="rl sub">This computer isn't on a network right now — connect it to Wi-Fi or a network cable.</div>`;
+    else {
+      phone = `<div class="rl rq-title"><b>Phone / tablet on the same Wi-Fi</b></div>
+        <div class="rq-card${remoteBigQR ? ' big' : ''}">
+          <button class="rq-qr" data-rq="size" title="${remoteBigQR ? 'Click for a smaller QR code' : 'Click for a bigger QR code'}">${await qrSvg(net.url)}</button>
+          <div class="rq-side">
+            <div class="rq-hint">Scan with the phone's camera</div>
+            <code>${esc(net.url)}</code>
+            ${nets.length > 1
+              ? `<label class="rq-net">Network <select id="remoteNet">${nets.map(n => `<option value="${esc(n.ip)}"${n === net ? ' selected' : ''}>${esc(n.name)} — ${esc(n.ip)}</option>`).join('')}</select></label>`
+              : `<div class="rq-net">Network: ${esc(net.name)} — ${esc(net.ip)}</div>`}
+            <div class="rq-btns"><button data-rq="copy">Copy link</button><button data-rq="size">${remoteBigQR ? 'Smaller QR' : 'Bigger QR'}</button></div>
+          </div>
+        </div>`;
+    }
+    $('#remoteLinks').innerHTML =
+      `<div class="rl"><b>Stream Deck on this PC</b> — use a web-request (Website / HTTP GET) action with:<code>${esc(link('take'))}</code><code>${esc(link('black'))}</code><code>${esc(link('picture'))}</code>
+         <span class="sub">Replace <i>take</i> / <i>black</i> / <i>picture</i> with playpause, next, prev, stop, fade, auto, cut, fadeon, towindow, volup, voldown, mute, loop or shuffle —
+         or screen?n=1 (Screen 1; n=0 = window), preview?d=next / preview?d=prev (move the preview), jump?s=-10 (10 seconds back), volume?v=80.</span></div>` + phone;
+    pushRemoteState(true);
+  }
+  if (st.error) toast('Remote control: ' + st.error);
+}
+async function setRemote(opts) {
+  const st = await api.remote.set(opts);
+  await showRemote(st);
+  if (opts.on !== undefined && opts.key === undefined && !opts.newKey) toast(st.on ? 'Remote control is on' : (st.error ? 'Remote control could not start' : 'Remote control is off'));
+  return st;
+}
+$('#remoteOn').addEventListener('change', (e) => setRemote({ on: e.target.checked }));
+$('#remoteLan').addEventListener('change', (e) => setRemote({ lan: e.target.checked, on: $('#remoteOn').checked }));
+$('#remoteNewKey').onclick = async () => { await setRemote({ newKey: true, on: $('#remoteOn').checked }); toast('New remote key — scan the new QR code on each phone'); };
+$('#remoteInfo').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-rq]'); if (!b) return;
+  if (b.dataset.rq === 'size') {
+    remoteBigQR = !remoteBigQR;
+    // the bigger QR may reach below what can be seen: bring all of it into view
+    Promise.resolve(showRemote(remoteSt)).then(() => { const c = $('#remoteLinks .rq-card'); if (c) c.scrollIntoView({ block: 'nearest' }); });
+  }
+  if (b.dataset.rq === 'copy') { const n = remoteNet(); if (n) { await api.remote.copy(n.url); toast('Link copied — paste it on the phone, or scan the QR code'); } }
+});
+$('#remoteInfo').addEventListener('change', (e) => { if (e.target.id === 'remoteNet') setRemote({ net: e.target.value }); });
+// ---- your own remote key
+const KEY_NOTE = '4 to 20 letters or numbers. Saving a new key stops all old links and QR codes (Stream Deck buttons too) — scan the new QR code on each phone.';
+function keyEditing(on) {
+  $('#remoteKeyView').hidden = on; $('#remoteKeyEditRow').hidden = !on;
+  const note = $('#remoteKeyNote'); note.hidden = !on; note.textContent = KEY_NOTE; note.classList.remove('warn');
+  if (on) { const i = $('#remoteKeyInput'); i.value = remoteSt?.key || ''; setTimeout(() => { i.focus(); i.select(); }, 30); }
+}
+async function saveKey() {
+  const v = $('#remoteKeyInput').value.trim(), note = $('#remoteKeyNote');
+  const bad = (msg) => { note.textContent = msg; note.classList.add('warn'); $('#remoteKeyInput').focus(); };
+  if (!/^[A-Za-z0-9]{4,20}$/.test(v)) return bad('Use 4 to 20 letters or numbers (no spaces or other signs).');
+  if (v === remoteSt?.key) { keyEditing(false); return; }
+  const st = await setRemote({ key: v, on: $('#remoteOn').checked });
+  if (st.keyError) return bad(st.keyError);
+  keyEditing(false);
+  toast('Remote key saved — scan the new QR code on each phone');
+}
+$('#remoteKeyEdit').onclick = () => keyEditing(true);
+$('#remoteKeyCancel').onclick = () => keyEditing(false);
+$('#remoteKeySave').onclick = saveKey;
+$('#remoteKeyInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); saveKey(); }
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); keyEditing(false); }   // don't close Settings
+});
+(async () => { try { showRemote(await api.remote.get()); } catch {} })();
 
 // ================= SETTINGS WINDOW (a real window you can move anywhere) =================
 const settingsDialog = document.querySelector('#settingsModal .dialog');
@@ -3411,7 +4519,10 @@ const appReady = (async function init() {
   S.fit = cfg.fit || 'contain'; $('#fitSel').value = S.fit;
   S.mouseMode = cfg.mouseMode === 'pass' ? 'pass' : 'lock'; $('#mouseMode').value = S.mouseMode;
   S.keepOnTop = !!cfg.keepOnTop; $('#keepOnTop').checked = S.keepOnTop;
-  S.transition = cfg.transition === 'fade' ? 'fade' : 'cut'; S.fadeDur = [0.5, 1, 2, 3].includes(cfg.fadeDur) ? cfg.fadeDur : 1;
+  S.transition = cfg.transition === 'fade' ? 'fade' : 'cut'; S.fadeDur = FADE_TIMES.includes(cfg.fadeDur) ? cfg.fadeDur : 1;
+  S.ftbLen = [0.5, 1, 2, 3].includes(cfg.ftbLen) ? cfg.ftbLen : 1; S.ftbSound = cfg.ftbSound !== false;
+  $('#ftbLen').value = String(S.ftbLen); $('#ftbSound').checked = S.ftbSound;
+  S.defPic = typeof cfg.defPic === 'string' ? cfg.defPic : ''; S.defPicFit = DEFPIC_SIZE[cfg.defPicFit] ? cfg.defPicFit : 'contain'; showDefPic();
   S.pictures = cfg.pictures !== false; $('#picturesChk').checked = S.pictures;
   S.imageSecs = cfg.imageSecs ?? 10; $('#imageSecs').value = String(S.imageSecs);
   S.imageFit = FIT_NAMES[cfg.imageFit] ? cfg.imageFit : 'contain'; $('#imgFitSel').value = S.imageFit;

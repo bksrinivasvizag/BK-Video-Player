@@ -27,6 +27,10 @@
   #cover.logo.bg-white { background: #fff; }
   #blackout { position: absolute; inset: 0; z-index: 20; background: #000; opacity: 0; transition: opacity .35s; pointer-events: none; }
   #blackout.on { opacity: 1; }
+  /* the default picture (PIC): fades in over everything but the black */
+  #defpic { position: absolute; inset: 0; z-index: 19; background: #000; opacity: 0; transition: opacity .35s; pointer-events: none; }
+  #defpic.on { opacity: 1; }
+  #defpic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
   /* window mode: a thin bar to move / close the window (appears when the mouse moves) */
   #bar { position: absolute; z-index: 30; left: 0; right: 0; top: 0; height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px;
     background: linear-gradient(rgba(0,0,0,.75), rgba(0,0,0,0)); font-size: 12px; color: #ddd; opacity: 0; transition: opacity .2s; -webkit-app-region: drag; }
@@ -57,6 +61,7 @@
 <body class="window">
   <div id="stage"></div>
   <div id="cover" class="on"><div class="picblur" id="logoBlur"></div><img id="logo" alt=""></div>
+  <div id="defpic"><img id="defpicImg" alt=""></div>
   <div id="blackout"></div>
   <div id="bar">
     <span class="t" id="title">BK Video Player</span>

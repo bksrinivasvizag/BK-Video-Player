@@ -1,7 +1,7 @@
 {
   "name": "bk-video-player",
   "productName": "BK Video Player",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "license": "MIT",
   "description": "BK Video Player for Windows and macOS: video and picture library, queue with preview, plays on a window or full screen on Screen 1 / Screen 2, seamless loop, every video format, YouTube stream or download",
   "main": "main.js",
@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
-    "ffmpeg-static": "^5.2.0"
+    "ffmpeg-static": "^5.2.0",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "electron": "^45.4.1",
@@ -27,6 +28,9 @@
       "media.js",
       "youtube.js",
       "updater.js",
+      "scheduler.js",
+      "remote.js",
+      "remote-ui/**/*",
       "preload.js",
       "output-preload.js",
       "renderer/**/*"

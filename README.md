@@ -1,12 +1,12 @@
 # BK Video Player (Windows + macOS)
 
-## Download BK Video Player 1.2.5
+## Download BK Video Player 1.2.6
 
 | Computer | Download |
 |---|---|
-| **Windows** (installer, updates itself) | [BK-Video-Player-Setup-1.2.5.exe](https://github.com/bksrinivasvizag/BK-Video-Player/releases/download/v1.2.5/BK-Video-Player-Setup-1.2.5.exe) |
-| **Windows** (portable, no install) | [BK-Video-Player-Portable-1.2.5.exe](https://github.com/bksrinivasvizag/BK-Video-Player/releases/download/v1.2.5/BK-Video-Player-Portable-1.2.5.exe) |
-| **Mac with Apple chip** (M1 and newer) | [BK-Video-Player-1.2.5-arm64.dmg](https://github.com/bksrinivasvizag/BK-Video-Player/releases/download/v1.2.5/BK-Video-Player-1.2.5-arm64.dmg) |
+| **Windows** (installer, updates itself) | [BK-Video-Player-Setup-1.2.6.exe](https://github.com/bksrinivasvizag/BK-Video-Player-Releases/releases/download/v1.2.6/BK-Video-Player-Setup-1.2.6.exe) |
+| **Windows** (portable, no install) | [BK-Video-Player-Portable-1.2.6.exe](https://github.com/bksrinivasvizag/BK-Video-Player-Releases/releases/download/v1.2.6/BK-Video-Player-Portable-1.2.6.exe) |
+| **Mac with Apple chip** (M1 and newer) | [BK-Video-Player-1.2.6-arm64.dmg](https://github.com/bksrinivasvizag/BK-Video-Player-Releases/releases/download/v1.2.6/BK-Video-Player-1.2.6-arm64.dmg) |
 
 The newest version is always on the [Releases page](https://github.com/bksrinivasvizag/BK-Video-Player-Releases/releases/latest). This repository holds the source code, under the MIT license.
 
@@ -102,7 +102,7 @@ playlists, themes, settings, installer and GitHub build.
 
 ## Keyboard
 Every option has a shortcut — press **F1** (or **?**) in the app to see them all. The most used:
-Space play/pause · T TAKE · Q cut/fade · B black screen · 0 or W window · 1–9 Screen 1–9 · Esc video into a window ·
+Space play/pause · T TAKE · Q cut/fade · hold B fade to black (FTB) · hold I default picture (PIC) · 0 or W window · 1–9 Screen 1–9 · Esc video into a window ·
 P play the preview · Shift + ← / → move the start point · R start from the beginning · X stop · D fade out ·
 G seamless · A auto · L loop · S shuffle · [ ] speed · Z sleep timer · O next sound output · Ctrl/⌘ + 1/2/3 layout ·
 Ctrl/⌘ + T theme · Ctrl/⌘ + Shift + P picture size · Ctrl/⌘ + Shift + G behind pictures · Ctrl/⌘ + Y YouTube · Ctrl/⌘ + , settings · Ctrl/⌘ + Alt + Space / T / B / W work even when the app is in the background.

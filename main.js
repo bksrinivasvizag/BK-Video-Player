@@ -601,6 +601,36 @@ ipcMain.handle('yt:base', () => (yt ? yt.base : ''));
 ipcMain.handle('yt:resolve', (_e, link) => yt.resolve(link));
 // a channel's live page: what it streams live now ({ link, id, title, channel, live, upcoming } or { error })
 ipcMain.handle('yt:liveNow', async (_e, url) => { try { return await yt.liveNow(url); } catch (e) { return { error: String(e && e.message || e) }; } });
+
+// ---- Scheduler: videos at set times (scheduler.js decides when; the window plays them) — as in BK Audio Player ----
+const { Scheduler } = require('./scheduler');
+let scheduler = null;          // made when the app is ready (it needs the Videos folder)
+function makeScheduler() {
+  scheduler = new Scheduler({
+    cfg: {
+      get: (k, d) => (config[k] === undefined ? d : config[k]),
+      set: (o) => { Object.assign(config, o); saveConfigSoon(); },
+      saveNow: () => writeConfigNow(),
+    },
+    notify: (ev) => send('sched:event', ev),
+    folder: path.join(app.getPath('videos'), 'BK Video Player', 'Scheduled'),
+  });
+}
+const schedOk = (fn) => (scheduler ? fn() : { ok: false, error: 'The Scheduler is starting — try again in a moment' });
+ipcMain.handle('sched:list', () => schedOk(() => scheduler.list()));
+ipcMain.handle('sched:soon', () => (scheduler ? (scheduler.refreshSoon(), scheduler.soon) : []));
+ipcMain.handle('sched:save', (_e, item) => schedOk(() => scheduler.upsert(item)));
+ipcMain.handle('sched:delete', (_e, id) => schedOk(() => scheduler.remove(String(id))));
+ipcMain.handle('sched:enable', (_e, id, on) => schedOk(() => scheduler.setEnabled(String(id), !!on)));
+ipcMain.handle('sched:on', (_e, on) => schedOk(() => scheduler.setOn(!!on)));
+ipcMain.handle('sched:runNow', (_e, id) => schedOk(() => scheduler.runNow(String(id))));
+ipcMain.handle('sched:whereOf', (_e, paths) => (scheduler ? scheduler.whereOf(Array.isArray(paths) ? paths.map(String) : []) : []));
+ipcMain.handle('sched:pickFiles', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Add videos and pictures to the schedule', properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Videos and pictures', extensions: [...VIDEO_EXT, ...PIC_EXT].map(e => e.slice(1)) }, { name: 'All files', extensions: ['*'] }] });
+  return r.canceled ? [] : r.filePaths;
+});
+ipcMain.handle('sched:openFolder', async () => { if (!scheduler) return ''; const f = scheduler.folder; await fsp.mkdir(f, { recursive: true }).catch(() => {}); return shell.openPath(f); });
 ipcMain.handle('yt:download', (_e, link, opts) => yt.download(link, { dir: (opts && opts.dir) || ytDefaultDir(), quality: opts && opts.quality }));
 ipcMain.handle('yt:cancel', (_e, job) => yt.cancel(job));
 ipcMain.handle('yt:defaultDir', () => ytDefaultDir());
@@ -610,6 +640,65 @@ ipcMain.handle('yt:pickDir', async () => {
 });
 ipcMain.handle('yt:status', async () => ({ installed: yt.installed, version: await yt.version().catch(() => '') }));
 ipcMain.handle('yt:update', async () => { try { return await yt.update(); } catch (e) { return e.message; } });
+
+// ---- remote control (Stream Deck / phone), as in BK Audio Player ----
+const remote = require('./remote');
+const REMOTE_PORT = 8766;     // BK Audio Player uses 8765: both apps can run on one PC
+const remoteSend = (cmd, arg) => { if (win && !win.isDestroyed()) win.webContents.send('command', cmd, arg); };
+// the phone / tablet page asks the player (queue, search, playlists, actions…): passed to the window, answer back
+const remoteWaiting = new Map();
+let remoteReqId = 0;
+function remoteAsk(name, params) {
+  return new Promise((resolve) => {
+    if (!win || win.isDestroyed()) return resolve({ ok: false, error: 'BK Video Player is not open' });
+    const id = ++remoteReqId;
+    const timer = setTimeout(() => { remoteWaiting.delete(id); resolve({ ok: false, error: 'no answer from the player' }); }, name === 'youtube' ? 120000 : 15000);
+    remoteWaiting.set(id, (r) => { clearTimeout(timer); resolve(r); });
+    win.webContents.send('remote:req', id, name, params);
+  });
+}
+ipcMain.on('remote:res', (_e, id, r) => { const done = remoteWaiting.get(id); if (done) { remoteWaiting.delete(id); done(r); } });
+function remoteConfig() {
+  const r = config.remote || {};
+  if (!r.key) r.key = String(Math.floor(1000 + Math.random() * 9000));
+  if (!r.port) r.port = REMOTE_PORT;
+  config.remote = r; saveConfigSoon();
+  return r;
+}
+ipcMain.handle('remote:get', () => ({ ...remoteConfig(), ...remote.status() }));
+ipcMain.handle('remote:set', async (_e, opts = {}) => {
+  const r = remoteConfig();
+  if (opts.key !== undefined) {                 // a key the user typed: 4 to 20 letters or numbers (safe in a link)
+    const k = String(opts.key).trim();
+    if (!/^[A-Za-z0-9]{4,20}$/.test(k)) return { ...r, ...remote.status(), keyError: 'Use 4 to 20 letters or numbers (no spaces or other signs).' };
+    r.key = k;
+  }
+  if (opts.newKey) r.key = String(Math.floor(1000 + Math.random() * 9000));
+  if (opts.on !== undefined) r.on = !!opts.on;
+  if (opts.lan !== undefined) r.lan = !!opts.lan;
+  if (opts.port !== undefined && Number(opts.port) > 0) r.port = Number(opts.port);
+  if (opts.net !== undefined) r.net = String(opts.net);   // the network picked for the phone link / QR code
+  config.remote = r; saveConfigSoon();
+  if (Object.keys(opts).length === 1 && opts.net !== undefined) return { ...r, ...remote.status() };   // only the network: no restart
+  if (!r.on) { await remote.stop(); return { ...r, on: false }; }
+  const st = await remote.start({ port: r.port, lan: !!r.lan, key: r.key }, remoteSend, remoteAsk);
+  if (!st.on) { r.on = false; config.remote = r; saveConfigSoon(); }
+  return { ...r, ...st };
+});
+ipcMain.on('remote:state', (_e, s) => remote.setState(s));
+ipcMain.on('remote:toast', (_e, msg) => remote.toast(msg));   // the player's messages, also shown on the phones
+// QR code (SVG) for the phone link in Settings, made here: nothing goes to the internet
+ipcMain.handle('remote:qr', (_e, text) => require('qrcode').toString(String(text || '').slice(0, 400),
+  { type: 'svg', margin: 1, errorCorrectionLevel: 'M', color: { dark: '#000000', light: '#ffffff' } }));
+ipcMain.handle('clipboard:write', (_e, text) => { require('electron').clipboard.writeText(String(text || '')); return true; });
+// on at the last start → on again; stopped when the app quits
+// (a timer: app.whenReady()'s own handler further down reads the settings first)
+app.whenReady().then(() => setTimeout(() => {
+  if (!config.remote || !config.remote.on) return;
+  const r = remoteConfig();
+  remote.start({ port: r.port, lan: !!r.lan, key: r.key }, remoteSend, remoteAsk).then((st) => { if (!st.on) console.error('remote control:', st.error); });
+}, 0));
+app.on('will-quit', () => { remote.stop(); });
 
 // ---- video screen ----
 ipcMain.on('out:cmd', (_e, c) => {
@@ -631,8 +720,8 @@ ipcMain.handle('out:settings', (_e, s) => {
   if (outReady) outWin.webContents.send('cmd', { cmd: 'settings', ...outSettings() });
   return true;
 });
-ipcMain.handle('dialog:pickImage', async () => {
-  const r = await dialog.showOpenDialog(win, { title: 'Choose a picture to show between videos', properties: ['openFile'], filters: [{ name: 'Pictures', extensions: IMAGE_EXT }] });
+ipcMain.handle('dialog:pickImage', async (_e, title) => {
+  const r = await dialog.showOpenDialog(win, { title: typeof title === 'string' && title ? title.slice(0, 120) : 'Choose a picture to show between videos', properties: ['openFile'], filters: [{ name: 'Pictures', extensions: IMAGE_EXT }] });
   return r.canceled || !r.filePaths[0] ? '' : pathToFileURL(r.filePaths[0]).href;
 });
 // from the video screen
@@ -727,7 +816,10 @@ app.whenReady().then(async () => {
   await yt.startServer(path.join(__dirname, 'renderer', 'yt.html'));
   // keep the YouTube downloader up to date (YouTube changes often)
   setTimeout(() => { if (yt.installed) yt.update().catch(() => {}); }, 60000);
+  makeScheduler();
   createWindow();
+  // the Scheduler starts once the window can play what is due
+  win.webContents.once('did-finish-load', () => setTimeout(() => scheduler.start(), 2500));
   applyGlobalShortcuts(config.globalShortcuts !== false);
   updater.start(() => send('update:state', updateInfo()), config.autoUpdate !== false);
   displaysSig = displaysSignature();
@@ -741,6 +833,6 @@ app.whenReady().then(async () => {
   app.on('activate', () => { if (!win) createWindow(); });
 });
 
-app.on('before-quit', () => { quitting = true; writeConfigNow(); media && media.killAll(); yt && yt.killAll(); });
+app.on('before-quit', () => { quitting = true; scheduler && scheduler.stop(); writeConfigNow(); media && media.killAll(); yt && yt.killAll(); });
 app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

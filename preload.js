@@ -20,7 +20,7 @@ contextBridge.exposeInMainWorld('api', {
   onLibraryChanged: (cb) => ipcRenderer.on('library:changed', (_e, root) => cb(root)),
   setGlobalShortcuts: (on) => ipcRenderer.invoke('shortcuts:set', on),
   shortcutsTaken: () => ipcRenderer.invoke('shortcuts:taken'),
-  pickImage: () => ipcRenderer.invoke('dialog:pickImage'),
+  pickImage: (title) => ipcRenderer.invoke('dialog:pickImage', title),
   playlists: {
     list: () => ipcRenderer.invoke('playlists:list'),
     save: (name, paths, starts, durs, fits, names) => ipcRenderer.invoke('playlists:save', name, paths, starts, durs, fits, names),
@@ -64,6 +64,20 @@ contextBridge.exposeInMainWorld('api', {
     update: () => ipcRenderer.invoke('yt:update'),
     onProgress: (cb) => ipcRenderer.on('yt:progress', (_e, ev) => cb(ev)),
   },
+  // Scheduler: videos at set times (scheduler.js says when; the window plays them)
+  sched: {
+    list: () => ipcRenderer.invoke('sched:list'),
+    soon: () => ipcRenderer.invoke('sched:soon'),
+    save: (item) => ipcRenderer.invoke('sched:save', item),
+    remove: (id) => ipcRenderer.invoke('sched:delete', id),
+    enable: (id, on) => ipcRenderer.invoke('sched:enable', id, on),
+    setOn: (on) => ipcRenderer.invoke('sched:on', on),
+    runNow: (id) => ipcRenderer.invoke('sched:runNow', id),
+    whereOf: (paths) => ipcRenderer.invoke('sched:whereOf', paths),
+    pickFiles: () => ipcRenderer.invoke('sched:pickFiles'),
+    openFolder: () => ipcRenderer.invoke('sched:openFolder'),
+    onEvent: (cb) => ipcRenderer.on('sched:event', (_e, ev) => cb(ev)),
+  },
   update: {
     get: () => ipcRenderer.invoke('update:get'),
     set: (on) => ipcRenderer.invoke('update:set', on),
@@ -71,6 +85,17 @@ contextBridge.exposeInMainWorld('api', {
     install: () => ipcRenderer.invoke('update:install'),
     onState: (cb) => ipcRenderer.on('update:state', (_e, s) => cb(s)),
   },
-  onCommand: (cb) => ipcRenderer.on('command', (_e, cmd) => cb(cmd)),
+  // remote control (Stream Deck / phone): remote.js asks, this window answers
+  remote: {
+    get: () => ipcRenderer.invoke('remote:get'),
+    set: (opts) => ipcRenderer.invoke('remote:set', opts),
+    qr: (text) => ipcRenderer.invoke('remote:qr', text),
+    onRequest: (cb) => ipcRenderer.on('remote:req', (_e, id, name, params) => cb(id, name, params)),
+    reply: (id, r) => ipcRenderer.send('remote:res', id, r),
+    state: (s) => ipcRenderer.send('remote:state', s),
+    toast: (msg) => ipcRenderer.send('remote:toast', msg),
+    copy: (text) => ipcRenderer.invoke('clipboard:write', text),
+  },
+  onCommand: (cb) => ipcRenderer.on('command', (_e, cmd, arg) => cb(cmd, arg)),
   onOpenFiles: (cb) => ipcRenderer.on('open-files', (_e, tracks) => cb(tracks)),
 });
